@@ -243,7 +243,7 @@ def main():
         server.shutdown()
         (out / 'summary.json').write_text(json.dumps({'checks': checks, 'passed': sum(c['pass'] for c in checks),
                                                      'total': len(checks), 'official_platform_score': None,
-                                                     'binary_version': subprocess.run([str(repo / 'build_release/src/observer/seekdb'),'--version'],capture_output=True,text=True).stdout,
+                                                     'binary_version': subprocess.run([str(repo / 'build_release/src/observer/seekdb'),'--version'],stdout=subprocess.PIPE,stderr=subprocess.STDOUT,text=True).stdout.strip(),
                                                      'source_sha256': {str(p.relative_to(repo)): hashlib.sha256(p.read_bytes()).hexdigest() for p in (repo / 'src/sql/engine/expr/ob_expr_ai').glob('*.cpp')}}, ensure_ascii=False, indent=2))
         (out / 'sql-transcript.json').write_text(json.dumps(transcript, ensure_ascii=False, indent=2))
         (out / 'http-events.json').write_text(json.dumps(events, ensure_ascii=False, indent=2))
