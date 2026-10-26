@@ -143,6 +143,125 @@ int ObExprAIEmbed::eval_ai_embed(const ObExpr &expr, ObEvalCtx &ctx, ObDatum &re
   return ret;
 }
 
+int ObExprAIEmbed::eval_ai_embed_batch(const ObExpr &expr, ObEvalCtx &ctx,
+                                     const ObBitVector &skip, const int64_t batch_size)
+{
+  int ret = OB_SUCCESS;
+  ObBitVector &evaluated = expr.get_evaluated_flags(ctx);
+  ObEvalCtx::TempAllocGuard alloc_guard(ctx);
+  MultimodeAlloctor allocator(alloc_guard.get_allocator());
+  ObEvalCtx::BatchInfoScopeGuard batch_guard(ctx);
+  batch_guard.set_batch_size(batch_size);
+  for (uint32_t i = 0; OB_SUCC(ret) && i < expr.arg_cnt_; ++i) {
+    ret = expr.args_[i]->eval_batch(ctx, skip, batch_size);
+  }
+  struct EmbeddingInput
+  {
+    ObString model;
+    ObString content;
+    int64_t dimension;
+    int64_t row;
+  };
+  ObArray<EmbeddingInput> inputs;
+  ObArray<bool> dispatched;
+  ObDatumVector output = expr.locate_expr_datumvector(ctx);
+  ObDatumVector models = expr.args_[MODEL_IDX]->locate_expr_datumvector(ctx);
+  ObDatumVector contents = expr.args_[CONTENT_IDX]->locate_expr_datumvector(ctx);
+  // Read and validate the active rows before issuing any request for this SQL batch.
+  for (int64_t row = 0; OB_SUCC(ret) && row < batch_size; ++row) {
+    if (skip.at(row) || evaluated.at(row)) {
+      continue;
+    }
+    batch_guard.set_batch_idx(row);
+    ObDatum *model = models.at(row);
+    ObDatum *content = contents.at(row);
+    if (model->is_null()) {
+      ret = OB_INVALID_ARGUMENT;
+    } else if (content->is_null()) {
+      output.at(row)->set_null();
+      evaluated.set(row);
+    } else {
+      ObString text;
+      int64_t dimension = 0;
+      if (OB_FAIL(ObTextStringHelper::read_real_string_data(ctx.exec_ctx_, allocator,
+              *content, expr.args_[CONTENT_IDX]->datum_meta_,
+              expr.args_[CONTENT_IDX]->obj_meta_.has_lob_header(), text))) {
+      } else if (model->get_string().empty() || text.empty()) {
+        ret = OB_INVALID_ARGUMENT;
+      } else if (expr.arg_cnt_ == 3) {
+        ObDatum *dim = expr.args_[DIM_IDX]->locate_expr_datumvector(ctx).at(row);
+        if (dim->is_null()
+            || (ob_is_uint_tc(expr.args_[DIM_IDX]->datum_meta_.type_)
+                && dim->get_uint() > static_cast<uint64_t>(INT64_MAX))
+            || (dimension = dim->get_int()) <= 0) {
+          ret = OB_INVALID_ARGUMENT;
+          LOG_USER_ERROR(OB_INVALID_ARGUMENT, "ai_embed, dimension parameter must be a positive integer");
+        }
+      }
+      if (OB_FAIL(ret)) {
+      } else if (OB_FAIL(inputs.push_back(EmbeddingInput{model->get_string(), text, dimension, row}))) {
+      } else if (OB_FAIL(dispatched.push_back(false))) {
+      }
+    }
+  }
+  query::ObIAiEndpointResolver *resolver =
+      ::oceanbase::share::server_service<::oceanbase::query::ObIAiEndpointResolver>();
+  // Group compatible model/dimension inputs, keeping a separate SQL-row map.
+  const int64_t request_limit = 64;
+  for (int64_t first = 0; OB_SUCC(ret) && first < inputs.count(); ++first) {
+    if (dispatched.at(first)) {
+      continue;
+    }
+    const EmbeddingInput &key = inputs.at(first);
+    ObArray<ObString> texts;
+    ObArray<int64_t> rows;
+    ObArray<ObString> results;
+    for (int64_t i = first; OB_SUCC(ret) && i < inputs.count() && texts.count() < request_limit; ++i) {
+      const EmbeddingInput &input = inputs.at(i);
+      if (!dispatched.at(i) && input.model == key.model && input.dimension == key.dimension) {
+        if (OB_FAIL(texts.push_back(input.content))) {
+        } else if (OB_FAIL(rows.push_back(input.row))) {
+        } else {
+          dispatched.at(i) = true;
+        }
+      }
+    }
+    ObAIFuncExprInfo *info = nullptr;
+    share::ObAiModelEndpointInfo endpoint;
+    ObJsonObject *config = nullptr;
+    ObJsonInt *dimension = nullptr;
+    if (OB_FAIL(ret)) {
+    } else if (key.dimension > 0) {
+      if (OB_FAIL(ObAIFuncJsonUtils::get_json_object(allocator, config))) {
+      } else if (OB_FAIL(ObAIFuncJsonUtils::get_json_int(allocator, key.dimension, dimension))) {
+      } else if (OB_FAIL(config->add("dimensions", dimension))) {
+      }
+    }
+    if (OB_FAIL(ret)) {
+    } else if (OB_ISNULL(resolver)) {
+      ret = OB_ERR_UNEXPECTED;
+    } else if (OB_FAIL(ObAIFuncUtils::get_ai_func_info(allocator, key.model, info))) {
+    } else if (OB_FAIL(resolver->resolve_by_model_name(key.model, allocator, endpoint))) {
+    } else {
+      ObAIFuncModel model(allocator, *info, endpoint);
+      if (OB_FAIL(model.call_dense_embedding_vector_v2(texts, config, results))) {
+      } else if (results.count() != rows.count()) {
+        ret = OB_INVALID_DATA;
+      } else {
+        for (int64_t i = 0; OB_SUCC(ret) && i < rows.count(); ++i) {
+          const int64_t row = rows.at(i);
+          batch_guard.set_batch_idx(row);
+          if (OB_FAIL(ObAIFuncUtils::set_string_result(expr, ctx, *output.at(row), results.at(i)))) {
+          } else {
+            evaluated.set(row);
+          }
+        }
+      }
+    }
+  }
+  return ret;
+}
+
 int ObExprAIEmbed::cg_expr(ObExprCGCtx &expr_cg_ctx, 
                            const ObRawExpr &raw_expr,
                            ObExpr &rt_expr) const 
@@ -178,6 +297,7 @@ int ObExprAIEmbed::cg_expr(ObExprCGCtx &expr_cg_ctx,
 
   if (OB_SUCC(ret)) {
     rt_expr.eval_func_ = ObExprAIEmbed::eval_ai_embed;
+    rt_expr.eval_batch_func_ = ObExprAIEmbed::eval_ai_embed_batch;
   }
   return ret;
 }

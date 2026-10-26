@@ -9,6 +9,7 @@ import json
 from pathlib import Path
 import subprocess
 import threading
+import uuid
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 
@@ -30,8 +31,8 @@ def main():
     client = repo / 'deps/3rd/u01/obclient/bin/obclient'
     common = [str(client), '--no-defaults','-h127.0.0.1','-P'+str(args.port),'-uroot',
               '-N','-B','--raw','--default-character-set=utf8mb4','-A']
-    db = 'remaining_ai_check'
-    state = {'fault':None}
+    db = 'remaining_ai_check_' + uuid.uuid4().hex[:8]
+    state = {'fault':None,'fault_requests':0}
     events, checks, transcript = [], [], []
 
     class Handler(BaseHTTPRequestHandler):
@@ -46,6 +47,10 @@ def main():
                      'content_type':self.headers.get('Content-Type')}
             events.append(event)
             status = 200
+            if fault == 'fail-after-first-batch':
+                state['fault_requests'] += 1
+                if state['fault_requests'] > 1:
+                    status = 400
             if self.path.endswith('/api/generate'):
                 payload = {'response':'ollama:'+body.get('prompt',''),'done':True}
                 if body.get('stream') is not False:
@@ -151,7 +156,7 @@ def main():
 
     def create(model,kind,provider,path,key='offline-test'):
         execute('CALL DBMS_AI_SERVICE.CREATE_AI_MODEL('+quote(model)+','+
-                quote(json.dumps({'type':kind,'model_name':'offline-'+kind}))+')')
+                quote(json.dumps({'type':kind,'model_name':'offline-'+model}))+')')
         params={'ai_model_name':model,'provider':provider,'url':'http://127.0.0.1:8000'+path}
         if key is not None:
             params['access_key']=key
@@ -160,6 +165,7 @@ def main():
     def run_ollama():
         create('ra_ollama','completion','oLlAmA','/api/generate','')
         check('ollama_complete',"SELECT JSON_QUOTE(AI_COMPLETE('ra_ollama','hello'))",'ollama:hello',decoded=True)
+        check('ollama_forces_nonstream_config',"SELECT JSON_QUOTE(AI_COMPLETE('ra_ollama','hello','{\"stream\":true}'))",'ollama:hello',decoded=True)
         record('ollama_request_nonstream_json_no_auth',events[-1]['body'].get('stream') is False and
                events[-1]['content_type']=='application/json' and events[-1]['authorization'] is None)
         check('ollama_provider_preserved',"SELECT provider FROM oceanbase.DBA_OB_AI_MODEL_ENDPOINTS WHERE endpoint_name='ra_ollama_ep'",'oLlAmA')
@@ -260,6 +266,32 @@ def main():
         before=len(events)
         check('batch_invalid_dimension',"SELECT AI_EMBED('ra_embed',content,dim) FROM batch_bad ORDER BY id",error=True)
         record('batch_validate_before_http',len(events)==before)
+        before=len(events)
+        r=sql("SELECT id,CASE WHEN id%2=0 THEN AI_EMBED('ra_embed',content,3) ELSE NULL END FROM batch_rows WHERE id<=12 ORDER BY id")
+        rows=[line.split('\t',1) for line in r.stdout.strip().splitlines()] if r.returncode==0 else []
+        ok=len(rows)==12
+        if ok:
+            for (actual,raw),i in zip(rows,range(1,13)):
+                ok=ok and int(actual)==i and (raw=='NULL' if i%2 else abs(json.loads(raw)[0]-seed('row:'+str(i)))<1e-12)
+        record('batch_case_skip_results',ok,stderr=r.stderr)
+        texts=[v for e in events[before:] for v in e['body']['input']]
+        record('batch_case_skip_no_requests_for_skipped_rows',sorted(texts)==sorted('row:'+str(i) for i in range(2,13,2)))
+        create('ra_embed_other','dense_embedding','openai','/v1/embeddings')
+        execute('CREATE TABLE mixed_models(id INT PRIMARY KEY,model VARCHAR(40),content TEXT,dim INT)')
+        execute("INSERT INTO mixed_models VALUES(1,'ra_embed','same',3),(2,'ra_embed_other','other',4),(3,'ra_embed','same',3)")
+        before=len(events)
+        r=sql('SELECT id,AI_EMBED(model,content,dim) FROM mixed_models ORDER BY id')
+        rows=[line.split('\t',1) for line in r.stdout.strip().splitlines()] if r.returncode==0 else []
+        record('batch_mixed_models_rows',len(rows)==3 and all(int(row[0])==i and len(json.loads(row[1]))==dim and abs(json.loads(row[1])[0]-seed(text))<1e-12 for row,i,dim,text in zip(rows,[1,2,3],[3,4,3],['same','other','same'])),stderr=r.stderr)
+        requests=events[before:]
+        record('batch_models_kept_separate',len(requests)==2 and {e['body']['model'] for e in requests}=={'offline-ra_embed','offline-ra_embed_other'} and sorted(len(e['body']['input']) for e in requests)==[1,2])
+        if args.scope!='baseline':
+            state['fault']='fail-after-first-batch'
+            state['fault_requests']=0
+            before=len(events)
+            r=sql("SELECT id,AI_EMBED('ra_embed',content,3) FROM batch_rows ORDER BY id")
+            record('batch_later_request_failure',r.returncode!=0 and len(events[before:])>=2 and not r.stdout.strip(),stderr=r.stderr)
+            state['fault']=None
         if args.scope!='baseline':
             for fault in ['duplicate-index','missing-item','bad-index','wrong-last-dimension','bad-last-element','invalid-json','root-array','http-400']:
                 state['fault']=fault
@@ -292,7 +324,7 @@ def main():
             official()
         check('database_alive_after_errors','SELECT 1','1')
     finally:
-        for model in ['ra_ollama','ra_ollama_embed','ra_rerank','ra_embed','enhance_complete','enhance_embed','enhance_rerank','enhance_ollama_complete','enhance_ollama_embed']:
+        for model in ['ra_ollama','ra_ollama_embed','ra_rerank','ra_embed','ra_embed_other','enhance_complete','enhance_embed','enhance_rerank','enhance_ollama_complete','enhance_ollama_embed']:
             sql('CALL DBMS_AI_SERVICE.DROP_AI_MODEL('+quote(model)+')')
             sql('CALL DBMS_AI_SERVICE.DROP_AI_MODEL_ENDPOINT('+quote(model+'_ep')+')')
         sql('DROP DATABASE IF EXISTS '+db,database=None)
@@ -300,7 +332,7 @@ def main():
         report={'checks':checks,'passed':sum(c['pass'] for c in checks),'total':len(checks),'platform_score':None,
                 'scope':args.scope,'binary_version':subprocess.run([str(binary),'--version'],stdout=subprocess.PIPE,stderr=subprocess.STDOUT,text=True).stdout,
                 'source_commit':subprocess.check_output(['git','-C',str(repo),'rev-parse','HEAD'],text=True).strip(),
-                'source_sha256':{str(p.relative_to(repo)):hashlib.sha256(p.read_bytes()).hexdigest() for p in [*(repo/'src/sql/engine/expr/ob_expr_ai').glob('*.cpp'),repo/'src/share/ai_service/ob_ai_service_struct.cpp']}}
+                'source_sha256':{str(p.relative_to(repo)):hashlib.sha256(p.read_bytes()).hexdigest() for p in [*(repo/'src/sql/engine/expr/ob_expr_ai').glob('*.cpp'),*(repo/'src/sql/engine/expr/ob_expr_ai').glob('*.h'),repo/'src/share/ai_service/ob_ai_service_struct.cpp',repo/'src/observer/ai_service/ob_ai_service_proxy.cpp']}}
         (out/'summary.json').write_text(json.dumps(report,ensure_ascii=False,indent=2))
         (out/'http-events.json').write_text(json.dumps(events,ensure_ascii=False,indent=2))
         (out/'sql-transcript.json').write_text(json.dumps(transcript,ensure_ascii=False,indent=2))
