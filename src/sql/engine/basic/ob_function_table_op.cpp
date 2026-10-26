@@ -27,7 +27,7 @@ using namespace common;
 namespace sql
 {
 
-OB_SERIALIZE_MEMBER((ObFunctionTableSpec, ObOpSpec), value_expr_, column_exprs_, has_correlated_expr_);
+OB_SERIALIZE_MEMBER((ObFunctionTableSpec, ObOpSpec), value_expr_, column_exprs_, has_correlated_expr_, file_column_ids_);
 
 int ObFunctionTableOp::inner_open()
 {
@@ -36,6 +36,18 @@ int ObFunctionTableOp::inner_open()
   already_calc_ = false;
   if (OB_ISNULL(MY_SPEC.value_expr_)) {
     ret = OB_ERR_UNEXPECTED;
+  } else if (MY_SPEC.value_expr_->type_ == T_VARCHAR) {
+    ObDatum *datum = nullptr;
+    OZ (MY_SPEC.value_expr_->eval(eval_ctx_, datum));
+    CK (OB_NOT_NULL(datum));
+    OZ (file_sql::unpack(datum->get_string(), file_config_));
+    void *memory = ctx_.get_allocator().alloc(sizeof(file_sql::Reader));
+    if (memory == nullptr) { ret = OB_ALLOCATE_MEMORY_FAILED; }
+    else { file_reader_ = new (memory) file_sql::Reader(); }
+    std::vector<int64_t> projection;
+    for (int64_t i=0;i<MY_SPEC.file_column_ids_.count();++i) projection.push_back(MY_SPEC.file_column_ids_.at(i));
+    OZ (file_reader_->open(file_config_, *ctx_.get_my_session(), projection));
+    next_row_func_ = &ObFunctionTableOp::inner_get_next_row_file;
   } else if (ObExtendType == MY_SPEC.value_expr_->datum_meta_.type_) {
     next_row_func_ = &ObFunctionTableOp::inner_get_next_row_udf;
   } else {
@@ -48,6 +60,10 @@ int ObFunctionTableOp::inner_rescan()
 {
   int ret = OB_SUCCESS;
   if (OB_FAIL(ObOperator::inner_rescan())) {
+  } else if (file_reader_ != nullptr) {
+    std::vector<int64_t> projection;
+    for (int64_t i=0;i<MY_SPEC.file_column_ids_.count();++i) projection.push_back(MY_SPEC.file_column_ids_.at(i));
+    OZ (file_reader_->open(file_config_, *ctx_.get_my_session(), projection));
   } else {
     node_idx_ = 0;
     if (MY_SPEC.has_correlated_expr_) {
@@ -67,11 +83,15 @@ int ObFunctionTableOp::inner_close()
   row_count_ = 0;
   col_count_ = 0;
   value_table_ = NULL;
+  if (file_reader_ != nullptr) { ret=file_reader_->check_unchanged(); file_reader_->close(); }
   return ret;
 }
 
 void ObFunctionTableOp::destroy()
 {
+  if (file_reader_ != nullptr) { file_reader_->~Reader(); file_reader_ = nullptr; }
+  std::vector<file_sql::Cell>().swap(file_row_);
+  file_config_=file_sql::Config();
   ObOperator::destroy();
 }
 
@@ -102,6 +122,26 @@ int ObFunctionTableOp::get_current_result(ObObj &result)
 int ObFunctionTableOp::inner_get_next_row()
 {
   return (this->*next_row_func_)();
+}
+
+int ObFunctionTableOp::inner_get_next_row_file()
+{
+  int ret = OB_SUCCESS;
+  clear_evaluated_flag();
+  OZ (ctx_.check_status());
+  OZ (file_reader_->next(file_row_));
+  for (int64_t i=0; OB_SUCC(ret) && i<MY_SPEC.column_exprs_.count(); ++i) {
+    const int64_t id = MY_SPEC.file_column_ids_.at(i);
+    if (id<0 || id>=static_cast<int64_t>(file_row_.size())) { ret=OB_ERR_UNEXPECTED; }
+    else {
+      ObObj value;
+      OZ (file_sql::to_obj(file_row_[id],file_config_.columns[id].type,value));
+      ObExpr *expr=MY_SPEC.column_exprs_.at(i);
+      OZ (expr->locate_datum_for_write(eval_ctx_).from_obj(value,expr->obj_datum_map_));
+      if (OB_SUCC(ret)) expr->set_evaluated_projected(eval_ctx_);
+    }
+  }
+  return ret;
 }
 
 int ObFunctionTableOp::inner_get_next_row_udf()

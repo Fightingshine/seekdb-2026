@@ -17,6 +17,7 @@
 #define USING_LOG_PREFIX SQL_RESV
 #include "config_bridge.h"
 #include "ob_dml_resolver.h"
+#include "sql/engine/basic/file_sql.h"
 #include "sql/resolver/dml/ob_view_table_resolver.h"
 #include "sql/optimizer/ob_optimizer_util.h"
 #include "sql/resolver/dml/ob_default_value_utils.h"
@@ -2698,7 +2699,11 @@ int ObDMLResolver::resolve_table(const ParseNode &parse_tree,
         if (OB_ISNULL(session_info_)) {
           ret = OB_INVALID_ARGUMENT;
         }
-        OZ (resolve_function_table_item(*table_node, table_item));
+        if (table_node->value_ == 10) {
+          OZ (resolve_file_table_item(*table_node, table_item));
+        } else {
+          OZ (resolve_function_table_item(*table_node, table_item));
+        }
         break;
       }
       case T_JSON_TABLE_EXPRESSION: {
@@ -3919,6 +3924,45 @@ int ObDMLResolver::resolve_json_table_item(const ParseNode &parse_tree, TableIte
   } else if (OB_FAIL(json_table_infos_.push_back(root_col_def))) {
   } else if (OB_FAIL(resolve_json_table_column_item(*chil_col_node, item,
                                                     root_col_def, -1, id, cur_column_id))) {
+  }
+  return ret;
+}
+
+int ObDMLResolver::resolve_file_table_item(const ParseNode &node, TableItem *&table_item)
+{
+  int ret = OB_SUCCESS;
+  file_sql::Config config;
+  ObString packed;
+  ObConstRawExpr *expr = nullptr;
+  ObDMLStmt *stmt = get_stmt();
+  CK (OB_NOT_NULL(stmt));
+  CK (OB_NOT_NULL(session_info_));
+  OZ (file_sql::bind(node, *session_info_, config));
+  OZ (file_sql::pack(config, *allocator_, packed));
+  OZ (ObRawExprUtils::build_const_string_expr(*params_.expr_factory_, ObVarcharType,
+                                             packed, CS_TYPE_UTF8MB4_BIN, expr));
+  if (OB_SUCC(ret)) {
+    table_item = stmt->create_table_item(*allocator_);
+    CK (OB_NOT_NULL(table_item));
+  }
+  if (OB_SUCC(ret)) {
+    ObString name;
+    if (node.children_[2] != nullptr) {
+      OZ (ob_write_string(*allocator_, ObString(node.children_[2]->str_len_, node.children_[2]->str_value_), name));
+    } else {
+      OZ (stmt->generate_func_table_name(*allocator_, name));
+    }
+    table_item->table_name_ = name;
+    table_item->alias_name_ = name;
+    table_item->table_id_ = generate_table_id();
+    table_item->type_ = TableItem::FUNCTION_TABLE;
+    table_item->is_system_table_ = false;
+    table_item->function_table_expr_ = expr;
+    ObGlobalHint &hint = const_cast<ObGlobalHint &>(stmt->get_query_ctx()->get_query_hint().get_global_hint());
+    hint.plan_cache_policy_ = OB_USE_PLAN_CACHE_NONE;
+    OZ (stmt->add_table_item(session_info_, table_item));
+    ObSEArray<ColumnItem, 16> columns;
+    OZ (resolve_function_table_column_item(*table_item, columns));
   }
   return ret;
 }
@@ -7475,7 +7519,27 @@ int ObDMLResolver::resolve_function_table_column_item(const TableItem &table_ite
   CK (OB_LIKELY(table_item.is_function_table()));
   CK (OB_NOT_NULL(table_item.function_table_expr_));
   if (OB_SUCC(ret)) {
-    if (table_item.function_table_expr_->get_result_type().is_ext()) {
+    if (file_sql::is_table(table_item.function_table_expr_)) {
+      file_sql::Config config;
+      OZ (file_sql::unpack(static_cast<const ObConstRawExpr *>(table_item.function_table_expr_)->get_value().get_string(), config));
+      for (size_t i = 0; OB_SUCC(ret) && i < config.columns.size(); ++i) {
+        const file_sql::Column &col = config.columns[i];
+        ObString name;
+        OZ (ob_write_string(*allocator_, ObString(col.name.size(), col.name.data()), name));
+        ColumnItem *item = get_stmt()->get_column_item(table_item.table_id_, name);
+        if (item == nullptr && OB_SUCC(ret)) {
+          ObObjMeta meta; meta.set_type(file_sql::obj_type(col.type));
+          if (meta.is_string_type()) { meta.set_collation_type(CS_TYPE_UTF8MB4_BIN); meta.set_collation_level(CS_LEVEL_IMPLICIT); }
+          ObAccuracy accuracy;
+          accuracy.set_length(file_sql::MAX_RECORD);
+          if (col.type == file_sql::Type::DATETIME) { accuracy.set_scale(col.scale); }
+          OZ (resolve_function_table_column_item(table_item, meta, accuracy, name, OB_APP_MIN_COLUMN_ID + i, item));
+          if (OB_SUCC(ret) && !col.nullable) { item->expr_->set_result_flag(NOT_NULL_FLAG); }
+        }
+        CK (OB_NOT_NULL(item));
+        OZ (col_items.push_back(*item));
+      }
+    } else if (table_item.function_table_expr_->get_result_type().is_ext()) {
       ret = resolve_function_table_column_item_udf(table_item, col_items);
     } else {
       ret = resolve_function_table_column_item_sys_func(table_item, col_items);

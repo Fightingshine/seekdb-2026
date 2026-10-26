@@ -5503,6 +5503,7 @@ int ObStaticEngineCG::generate_spec(ObLogFunctionTable &op, ObFunctionTableSpec 
   if (OB_ISNULL(op.get_stmt())) {
     ret = OB_ERR_UNEXPECTED;
   } else if (OB_FAIL(spec.column_exprs_.init(op.get_stmt()->get_column_size()))) {
+  } else if (OB_FAIL(spec.file_column_ids_.init(op.get_stmt()->get_column_size()))) {
   } else if (OB_UNLIKELY(op.get_num_of_child() > 1)) {
     ret = OB_ERR_UNEXPECTED;
   } else if (OB_ISNULL(value_raw_expr = op.get_value_expr())) {
@@ -5511,6 +5512,12 @@ int ObStaticEngineCG::generate_spec(ObLogFunctionTable &op, ObFunctionTableSpec 
   } else {
     spec.has_correlated_expr_ = value_raw_expr->has_flag(CNT_DYNAMIC_PARAM);
     spec.value_expr_ = value_expr;
+    const bool file_table=file_sql::is_table(value_raw_expr);
+    ObSEArray<ObRawExpr *,16> file_columns;
+    if (file_table) {
+      OZ (ObRawExprUtils::extract_column_exprs(op.get_output_exprs(),file_columns));
+      OZ (ObRawExprUtils::extract_column_exprs(op.get_filter_exprs(),file_columns));
+    }
     for (int64_t i = 0; OB_SUCC(ret) && i < op.get_output_exprs().count(); ++i) {
       if (OB_FAIL(mark_expr_self_produced(op.get_output_exprs().at(i)))) {
       }
@@ -5520,12 +5527,20 @@ int ObStaticEngineCG::generate_spec(ObLogFunctionTable &op, ObFunctionTableSpec 
       const ColumnItem *col_item = op.get_stmt()->get_column_item(i);
       CK (OB_NOT_NULL(col_item));
       CK (OB_NOT_NULL(col_item->expr_));
-      if (OB_SUCC(ret)
+      bool required=!file_table;
+      for (int64_t j=0; OB_SUCC(ret) && file_table && j<file_columns.count(); ++j) {
+        if (file_columns.at(j)->is_column_ref_expr()) {
+          const ObColumnRefRawExpr *column=static_cast<const ObColumnRefRawExpr *>(file_columns.at(j));
+          required|=column->get_table_id()==col_item->table_id_ && column->get_column_id()==col_item->column_id_;
+        }
+      }
+      if (OB_SUCC(ret) && required
           && col_item->table_id_ == op.get_table_id()
           && col_item->expr_->is_explicited_reference()) {
         OZ (mark_expr_self_produced(col_item->expr_));
         OZ (generate_rt_expr(*col_item->expr_, rt_expr));
         OZ (spec.column_exprs_.push_back(rt_expr));
+        OZ (spec.file_column_ids_.push_back(col_item->column_id_ - OB_APP_MIN_COLUMN_ID));
       }
     }
   }

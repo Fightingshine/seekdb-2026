@@ -17,6 +17,8 @@
 #define USING_LOG_PREFIX SQL_RESV
 #include "sql/resolver/ddl/ob_explain_resolver.h"
 #include "sql/resolver/ob_resolver.h"
+#include "sql/parser/ob_parser.h"
+#include "sql/engine/basic/file_sql.h"
 
 using namespace oceanbase;
 using namespace sql;
@@ -29,6 +31,55 @@ const static int64_t EXPLAIN_CHILD_STMT = 4;
 int ObExplainResolver::resolve(const ParseNode &parse_tree)
 {
   int ret = OB_SUCCESS;
+  if (parse_tree.num_child_ == 5 && parse_tree.children_[0] != nullptr && parse_tree.children_[0]->type_ == T_SHOW_COLUMNS && parse_tree.children_[4] != nullptr
+      && parse_tree.children_[4]->type_ == T_SELECT) {
+    // Preserve MySQL's DESCRIBE-as-EXPLAIN behavior for ordinary queries.
+    bool has_file_table=false;
+    std::vector<const ParseNode *> nodes{parse_tree.children_[4]};
+    while (!nodes.empty() && !has_file_table) {
+      const ParseNode *node=nodes.back(); nodes.pop_back();
+      has_file_table=node->type_==T_TABLE_COLLECTION_EXPRESSION && node->num_child_==3 && node->value_==10;
+      for (int i=0;i<node->num_child_;++i) if (node->children_[i]!=nullptr) nodes.push_back(node->children_[i]);
+    }
+    if (!has_file_table) {
+      ParseNode original=parse_tree;
+      ParseNode *children[5];
+      for (int i=0;i<5;++i) children[i]=parse_tree.children_[i];
+      children[0]=nullptr; original.children_=children;
+      return resolve(original);
+    }
+    ObResolver resolver(params_);
+    ObStmt *query = nullptr;
+    OZ (resolver.resolve(ObResolver::IS_NOT_PREPARED_STMT, *parse_tree.children_[4], query));
+    if (OB_FAIL(ret)) return ret;
+    if (query == nullptr || !query->is_select_stmt()) return OB_ERR_UNEXPECTED;
+    const ObSelectStmt &select = *static_cast<ObSelectStmt *>(query);
+    std::string sql;
+    auto string_literal = [](const ObString &str) {
+      static const char hex[]="0123456789abcdef";
+      std::string text="CONVERT(X'";
+      for (int64_t i=0;i<str.length();++i) { const unsigned char c=str.ptr()[i]; text+=hex[c>>4]; text+=hex[c&15]; }
+      return text+"' USING utf8mb4)";
+    };
+    for (int64_t i=0;i<select.get_select_item_size();++i) {
+      const SelectItem &item=select.get_select_item(i);
+      const ObObjType type=item.expr_->get_data_type();
+      const char *name=type==ObIntType ? "BIGINT" : type==ObTinyIntType ? "BOOLEAN" : type==ObDoubleType ? "DOUBLE" : type==ObDateType ? "DATE" : type==ObDateTimeType ? "DATETIME" : "VARCHAR";
+      if (i>0) sql+=" UNION ALL ";
+      sql+="SELECT "+string_literal(item.alias_name_.empty() ? item.expr_name_ : item.alias_name_)
+          +" AS column_name, '"+name+"' AS column_type, '"+(item.expr_->is_not_null_for_read() ? "NO" : "YES")
+          +"' AS `null`, NULL AS `key`, NULL AS `default`, NULL AS extra";
+    }
+    ObParser parser(*allocator_,session_info_->get_sql_mode(),session_info_->get_charsets4parser());
+    ParseResult parsed;
+    OZ (parser.parse(ObString(sql.size(),sql.data()),parsed));
+    if (OB_SUCC(ret)) {
+      ObResolver output_resolver(params_);
+      OZ (output_resolver.resolve(ObResolver::IS_NOT_PREPARED_STMT,*parsed.result_tree_->children_[0],query));
+      if (OB_SUCC(ret)) set_basic_stmt(query);
+    }
+    return ret;
+  }
   ObExplainStmt *explain_stmt = NULL;
   if (!(T_EXPLAIN == parse_tree.type_  && 5 == parse_tree.num_child_)) {
     ret = OB_ERR_UNEXPECTED;

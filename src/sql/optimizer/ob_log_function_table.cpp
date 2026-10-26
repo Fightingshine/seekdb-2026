@@ -17,6 +17,7 @@
 #define USING_LOG_PREFIX SQL_OPT
 
 #include "sql/optimizer/ob_log_function_table.h"
+#include "sql/engine/basic/file_sql.h"
 
 using namespace oceanbase::common;
 
@@ -83,7 +84,11 @@ int ObLogFunctionTable::get_plan_item_info(PlanText &plan_text,
   } else {
     BEGIN_BUF_PRINT;
     const ObRawExpr* value = get_value_expr();
-    EXPLAIN_PRINT_EXPR(value, type);
+    if (file_sql::is_table(value)) {
+      file_sql::Config config;
+      OZ (file_sql::unpack(static_cast<const ObConstRawExpr *>(value)->get_value().get_string(),config));
+      if (OB_SUCC(ret)) { BUF_PRINTF("file_scan(format=%s, path=%s)",config.format.c_str(),config.path.c_str()); }
+    } else { EXPLAIN_PRINT_EXPR(value, type); }
     END_BUF_PRINT(plan_item.special_predicates_,
                   plan_item.special_predicates_len_);
   }

@@ -1,0 +1,45 @@
+{
+  "writer": "Apache PyArrow 20.0.0",
+  "fixtures": {
+    "plain": {
+      "codec": "NONE",
+      "data_page_version": "1.0",
+      "dictionary": false,
+      "rows": 7,
+      "row_groups": 3,
+      "bytes": 3986
+    },
+    "snappy": {
+      "codec": "snappy",
+      "data_page_version": "1.0",
+      "dictionary": true,
+      "rows": 7,
+      "row_groups": 3,
+      "bytes": 4674
+    },
+    "gzip": {
+      "codec": "gzip",
+      "data_page_version": "1.0",
+      "dictionary": true,
+      "rows": 7,
+      "row_groups": 3,
+      "bytes": 5309
+    },
+    "zstd": {
+      "codec": "zstd",
+      "data_page_version": "1.0",
+      "dictionary": true,
+      "rows": 7,
+      "row_groups": 3,
+      "bytes": 4947
+    },
+    "v2": {
+      "codec": "snappy",
+      "data_page_version": "2.0",
+      "dictionary": true,
+      "rows": 7,
+      "row_groups": 3,
+      "bytes": 4660
+    }
+  }
+}

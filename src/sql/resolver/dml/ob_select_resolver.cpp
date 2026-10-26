@@ -15,6 +15,7 @@
  */
 
 #define USING_LOG_PREFIX SQL_RESV
+#include "sql/engine/basic/file_sql.h"
 #include "sql/resolver/dml/ob_select_resolver.h"
 #include "sql/resolver/dml/ob_del_upd_resolver.h"
 #include "share/ob_time_utility2.h"
@@ -3104,7 +3105,17 @@ int ObSelectResolver::resolve_into_clause(const ParseNode *node)
     } else {
       new(into_item) ObSelectIntoItem();
       into_item->into_type_ = node->type_;
-      if (T_INTO_OUTFILE == node->type_) { // into outfile
+      if (T_INTO_OUTFILE == node->type_ && node->value_ == 10) {
+        ObString packed;
+        OZ (file_sql::make_copy_config(*node, *select_stmt, *session_info_, *allocator_, packed));
+        if (OB_SUCC(ret)) {
+          into_item->outfile_name_.set_varchar(packed);
+          into_item->outfile_name_.set_collation_type(CS_TYPE_UTF8MB4_BIN);
+          into_item->is_single_ = true;
+          ObGlobalHint &hint = const_cast<ObGlobalHint &>(select_stmt->get_query_ctx()->get_query_hint().get_global_hint());
+          hint.plan_cache_policy_ = OB_USE_PLAN_CACHE_NONE;
+        }
+      } else if (T_INTO_OUTFILE == node->type_) { // into outfile
         if (is_in_set_query()) {
           ret = OB_INAPPROPRIATE_INTO;
         } else if (node->num_child_ == 3 && NULL != node->children_[1]
