@@ -187,7 +187,9 @@ def main():
 
     def run_rerank():
         create('ra_rerank','rerank','siliconflow','/v1/rerank')
-        value=check('rerank_null_key',rerank('apple',['apple','banana'],explicit_null=True),decoded=True)
+        value=check('rerank_null_key',rerank('apple',['apple','banana'],explicit_null=True),
+                    [{'index':0,'relevance_score':1.0,'document':{'text':'apple'}},
+                     {'index':1,'relevance_score':0.0,'document':{'text':'banana'}}],decoded=True)
         record('rerank_null_key_count',isinstance(value,list) and len(value)==2)
         docs=['term '*(i+1) for i in range(45)]
         before=len(events)
