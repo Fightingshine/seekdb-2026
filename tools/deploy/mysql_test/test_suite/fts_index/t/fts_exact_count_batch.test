@@ -1,0 +1,91 @@
+# COUNT membership and post-build output must retain baseline semantics.
+--result_format 4
+SET NAMES utf8mb4;
+--disable_warnings
+DROP DATABASE IF EXISTS fts_exact_count_batch;
+--enable_warnings
+CREATE DATABASE fts_exact_count_batch;
+USE fts_exact_count_batch;
+CREATE TABLE docs(id BIGINT PRIMARY KEY, category INT, title TEXT, body LONGTEXT);
+INSERT INTO docs VALUES (1,1,'database','database performance'),(2,2,'数据库','数据库全文索引'),(3,3,'audit','audit database'),(4,4,'empty',''),(5,5,'null',NULL);
+INSERT INTO docs SELECT id+10,category,title,body FROM docs;
+INSERT INTO docs SELECT id+20,category,title,body FROM docs;
+INSERT INTO docs SELECT id+40,category,title,body FROM docs;
+INSERT INTO docs SELECT id+80,category,title,body FROM docs;
+INSERT INTO docs SELECT id+160,category,title,body FROM docs;
+INSERT INTO docs SELECT id+320,category,title,body FROM docs;
+INSERT INTO docs SELECT id+640,category,title,body FROM docs;
+INSERT INTO docs SELECT id+1280,category,title,body FROM docs;
+SET SESSION group_concat_max_len=1048576;
+SELECT GROUP_CONCAT(CONCAT('word',CHAR(97+MOD(id,26)),CHAR(97+MOD(FLOOR(id/26),26)),CHAR(97+MOD(FLOOR(id/676),26))) ORDER BY id SEPARATOR ' ') INTO @long_doc FROM docs;
+INSERT INTO docs VALUES (9999,9,'long document',@long_doc);
+# Exercise SSTable block scans, not only the freshly inserted memtable.
+ALTER SYSTEM MINOR FREEZE;
+--disable_query_log
+--disable_result_log
+let $flush_wait=60;
+let $flush_done=0;
+while ($flush_wait > 0)
+{
+  let $inactive_count=query_get_value(SELECT COUNT(*) AS n FROM oceanbase.__all_virtual_tablet_memstore_info WHERE is_active='NO', n, 1);
+  if ($inactive_count == 0)
+  {
+    let $flush_wait=0;
+    let $flush_done=1;
+  }
+  if ($flush_wait > 0)
+  {
+    sleep 1;
+    dec $flush_wait;
+  }
+}
+if ($flush_done == 0)
+{
+  --die SSTable preparation timed out
+}
+--enable_query_log
+--enable_result_log
+ALTER TABLE docs ADD FULLTEXT INDEX ft_ik(title,body) WITH PARSER ik;
+ALTER TABLE docs ADD FULLTEXT INDEX ft_body(body) WITH PARSER ik;
+ALTER TABLE docs ADD FULLTEXT INDEX ft_en(body) WITH PARSER beng;
+SELECT COUNT(*) FROM docs WHERE MATCH(title,body) AGAINST('database 数据库');
+SELECT COUNT(*) FROM docs WHERE MATCH(body) AGAINST('database audit');
+SELECT COUNT(*) FROM docs WHERE MATCH(body) AGAINST('wordbyaa wordaaaaaaaa absent');
+SELECT COUNT(*) FROM docs WHERE MATCH(body) AGAINST('absent');
+SELECT COUNT(*) FROM docs WHERE MATCH(body) AGAINST('the a an');
+SELECT COUNT(*) FROM docs WHERE MATCH(body) AGAINST('');
+SELECT COUNT(*) FROM docs WHERE MATCH(body) AGAINST(NULL);
+SELECT COUNT(*) FROM docs WHERE MATCH(body) AGAINST('database database');
+SELECT COUNT(*) FROM docs WHERE MATCH(body) AGAINST('+database +audit' IN BOOLEAN MODE);
+SELECT COUNT(*) FROM docs WHERE MATCH(body) AGAINST('database')>0.1;
+SELECT COUNT(*) FROM docs WHERE MATCH(body) AGAINST('database') AND category=1;
+SELECT COUNT(body) FROM docs WHERE MATCH(body) AGAINST('database');
+SELECT COUNT(*),ROUND(SUM(MATCH(body) AGAINST('database')),8) FROM docs WHERE MATCH(body) AGAINST('database');
+SELECT id,ROUND(MATCH(body) AGAINST('database'),8) FROM docs WHERE MATCH(body) AGAINST('database') ORDER BY id LIMIT 8;
+SELECT id FROM docs WHERE MATCH(body) AGAINST('database') LIMIT 8;
+SELECT COUNT(*) FROM (SELECT id FROM docs WHERE MATCH(body) AGAINST('database') LIMIT 20 OFFSET 5) v;
+PREPARE membership FROM 'SELECT COUNT(*) FROM docs WHERE MATCH(body) AGAINST(?)';
+SET @term='database';
+EXECUTE membership USING @term;
+SET @term='absent';
+EXECUTE membership USING @term;
+SET @term=@long_doc;
+EXECUTE membership USING @term;
+SET @term=NULL;
+EXECUTE membership USING @term;
+DEALLOCATE PREPARE membership;
+START TRANSACTION;
+UPDATE docs SET body='other music' WHERE category=1;
+SELECT COUNT(*) FROM docs WHERE MATCH(body) AGAINST('database');
+ROLLBACK;
+SELECT COUNT(*) FROM docs WHERE MATCH(body) AGAINST('database');
+UPDATE docs SET body='other music' WHERE category=1;
+DELETE FROM docs WHERE category=3;
+SELECT COUNT(*) FROM docs WHERE MATCH(body) AGAINST('database');
+SELECT COUNT(*) FROM docs WHERE MATCH(body) AGAINST('music');
+CREATE TABLE heap_docs(id BIGINT, body LONGTEXT) ORGANIZATION=HEAP;
+INSERT INTO heap_docs SELECT id,body FROM docs;
+ALTER TABLE heap_docs ADD FULLTEXT INDEX ft(body) WITH PARSER beng;
+SELECT COUNT(*) FROM heap_docs WHERE MATCH(body) AGAINST('music database');
+SELECT id FROM heap_docs WHERE MATCH(body) AGAINST('music') ORDER BY id LIMIT 5;
+DROP DATABASE fts_exact_count_batch;

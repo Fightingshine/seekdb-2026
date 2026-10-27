@@ -12039,6 +12039,35 @@ int ObLogPlan::prepare_text_retrieval_scan(const ObIArray<ObRawExpr *> &scan_mat
     ObTextRetrievalInfo &tr_info = table_scan->get_text_retrieval_info();
     tr_info.match_expr_ = match_against;
     tr_info.pushdown_match_filter_ = match_pred;
+    // A single-table COUNT(*) with a bare natural-language membership predicate
+    // observes neither scores nor row order. Keep all other query shapes on the
+    // scoring path, including thresholds, Boolean mode and functional lookup.
+    if (NATURAL_LANGUAGE_MODE == match_against->get_mode_flag()
+        && !match_against->is_es_match()
+        && T_OP_BOOL == match_pred->get_expr_type()
+        && 1 == match_pred->get_param_count()
+        && match_pred->get_param_expr(0) == match_against
+        && get_stmt()->is_select_stmt()
+        && !table_scan->get_index_back()) {
+      const ObSelectStmt *sel = static_cast<const ObSelectStmt *>(get_stmt());
+      if (1 == sel->get_table_items().count()
+          && sel->get_table_item(0)->is_basic_table()
+          && 1 == sel->get_condition_exprs().count()
+          && sel->get_condition_exprs().at(0) == match_pred
+          && sel->get_subquery_exprs().empty()
+          && sel->is_scala_group_by() && !sel->has_having()
+          && !sel->has_order_by() && !sel->has_window_function()
+          && !sel->has_distinct() && !sel->is_set_stmt()
+          && 1 == sel->get_select_item_size() && 1 == sel->get_aggr_item_size()) {
+        const ObAggFunRawExpr *agg = sel->get_aggr_items().at(0);
+        if (nullptr != agg && T_FUN_COUNT == agg->get_expr_type()
+            && 0 == agg->get_param_count()
+            && sel->get_select_item(0).expr_ == agg) {
+          tr_info.need_calc_relevance_ = false;
+          tr_info.pushdown_match_filter_ = nullptr;
+        }
+      }
+    }
     // The mapping table is absent when the data-table rowkey is used as the document ID.
     table_scan->set_doc_id_index_table_id(tr_info.doc_id_idx_tid_);
     if (table_scan->is_vec_adaptive_scan() || table_scan->is_vec_idx_scan_post_filter()) {

@@ -2199,7 +2199,10 @@ ERRSIM_POINT_DEF(EN_TABLE_SCAN_RETRY_WAIT_EVENT_ERRSIM);
 int ObTableScanOp::inner_get_next_batch(const int64_t max_row_cnt)
 {
   int ret = OB_SUCCESS;
-  if (OB_UNLIKELY(rand_scan_processor_.use_rand_scan())) {
+  if (OB_UNLIKELY(MY_SPEC.is_fts_ddl_ && nullptr == tsc_rtdef_.scan_rtdef_.sample_info_)) {
+    if (OB_FAIL(inner_get_next_fts_index_batch(max_row_cnt))) {
+    }
+  } else if (OB_UNLIKELY(rand_scan_processor_.use_rand_scan())) {
     if (OB_FAIL(rand_scan_processor_.inner_get_next_batch(max_row_cnt))) {
     }
   } else if (OB_FAIL(inner_get_next_batch_for_tsc(max_row_cnt))) {
@@ -3624,6 +3627,96 @@ int ObTableScanOp::fill_generated_cellid_mbr(
   return ret;
 }
 
+int ObTableScanOp::inner_get_next_fts_index_batch(const int64_t max_row_cnt)
+{
+  int ret = OB_SUCCESS;
+  const int64_t capacity = MIN(max_row_cnt, MY_SPEC.max_batch_size_);
+  const ObObjDatumMapType *types = MY_SPEC.is_fts_index_aux_
+      ? ObFTIndexRowCache::FTS_INDEX_TYPES : ObFTIndexRowCache::FTS_DOC_WORD_TYPES;
+  const ObExprOperatorType *expr_types = MY_SPEC.is_fts_index_aux_
+      ? ObFTIndexRowCache::FTS_INDEX_EXPR_TYPE : ObFTIndexRowCache::FTS_DOC_WORD_EXPR_TYPE;
+  ObExpr *generated[4] = {nullptr, nullptr, nullptr, nullptr};
+  ObEvalCtx::BatchInfoScopeGuard guard(eval_ctx_);
+  guard.set_batch_idx(0);
+  guard.set_batch_size(1);
+  clear_evaluated_flag();
+  brs_.size_ = 0;
+  brs_.end_ = false;
+  brs_.all_rows_active_ = true;
+  if (OB_UNLIKELY(capacity <= 0)) {
+    ret = OB_INVALID_ARGUMENT;
+  } else if (OB_FALSE_IT(brs_.skip_->reset(capacity))) {
+  } else if (OB_FAIL(do_init_before_get_row())) {
+  } else {
+    for (int64_t i = 0; OB_SUCC(ret) && i < 4; ++i) {
+      if (OB_FAIL(get_output_fts_col_expr_by_type(expr_types[i], generated[i]))) {
+      } else if (OB_ISNULL(generated[i])) {
+        ret = OB_ERR_UNEXPECTED;
+      }
+    }
+    // Stop at the document boundary: the source row and its LOB/ID buffers
+    // must stay alive until the consumer has consumed the whole output batch.
+    // The row cache retains its position when a long document spans batches.
+    while (OB_SUCC(ret) && brs_.size_ < capacity) {
+      blocksstable::ObDatumRow *row = nullptr;
+      guard.set_batch_idx(0);
+      if (OB_FAIL(fts_index_.get_next_row(row))) {
+        if (OB_ITER_END != ret) {
+        } else if (brs_.size_ > 0) {
+          ret = OB_SUCCESS;
+          break;
+        } else if (OB_FAIL(fetch_next_fts_index_rows(true))) {
+          if (OB_ITER_END == ret) {
+            ret = OB_SUCCESS;
+            brs_.end_ = true;
+            break;
+          }
+        } else if (OB_FAIL(fts_index_.get_next_row(row))) {
+        }
+      }
+      if (OB_SUCC(ret)) {
+        guard.set_batch_idx(brs_.size_);
+        for (int64_t i = 0; OB_SUCC(ret) && i < 4; ++i) {
+          ObDatum &datum = generated[i]->locate_datum_for_write(eval_ctx_);
+          if (OB_FAIL(datum.from_storage_datum(row->storage_datums_[i], types[i]))) {
+          }
+        }
+        if (OB_SUCC(ret)) {
+          ++brs_.size_;
+        }
+      }
+    }
+    if (OB_SUCC(ret) && brs_.size_ > 0) {
+      for (int64_t i = 0; i < 4; ++i) {
+        generated[i]->get_evaluated_flags(eval_ctx_).set_all(brs_.size_);
+        generated[i]->set_evaluated_projected(eval_ctx_);
+      }
+      // Non-generated outputs (for example PDML partition columns) are
+      // invariant for this document. Evaluate once, then replicate row zero.
+      guard.set_batch_idx(0);
+      for (int64_t i = 0; OB_SUCC(ret) && i < MY_SPEC.output_.count(); ++i) {
+        ObExpr *expr = MY_SPEC.output_.at(i);
+        bool is_generated = false;
+        for (int64_t j = 0; j < 4; ++j) {
+          is_generated |= expr == generated[j];
+        }
+        if (!is_generated) {
+          ObDatum *datum = nullptr;
+          if (OB_FAIL(expr->eval(eval_ctx_, datum))) {
+          } else if (expr->is_batch_result()) {
+            ObDatum *datums = expr->locate_batch_datums(eval_ctx_);
+            for (int64_t j = 1; j < brs_.size_; ++j) {
+              datums[j] = *datum;
+            }
+            expr->get_evaluated_flags(eval_ctx_).set_all(brs_.size_);
+          }
+        }
+      }
+    }
+  }
+  return ret;
+}
+
 int ObTableScanOp::inner_get_next_fts_index_row()
 {
   int ret = OB_SUCCESS;
@@ -3643,7 +3736,7 @@ int ObTableScanOp::inner_get_next_fts_index_row()
   return ret;
 }
 
-int ObTableScanOp::fetch_next_fts_index_rows()
+int ObTableScanOp::fetch_next_fts_index_rows(const bool batch_source)
 {
   int ret = OB_SUCCESS;
   bool has_segment_word = false;
@@ -3653,7 +3746,28 @@ int ObTableScanOp::fetch_next_fts_index_rows()
     ObDatum *ft_datum = nullptr;
     ObDatum *doc_id_datum = nullptr;
 
-    if (OB_FAIL(ObTableScanOp::inner_get_next_row_implement())) {
+    // A vectorized DAS/SSTable scanner must be advanced through its batch
+    // API, even when expanding one document at a time. The scalar API can
+    // repeatedly return a block-scan sentinel without advancing the scanner.
+    if (batch_source) {
+      ret = inner_get_next_batch_for_tsc(1);
+      const bool got_row = OB_SUCC(ret) && brs_.size_ == 1 && !brs_.skip_->at(0);
+      const bool source_end = brs_.end_;
+      brs_.size_ = 0;
+      brs_.end_ = false;
+      brs_.all_rows_active_ = true;
+      brs_.skip_->reset(1);
+      if (OB_SUCC(ret) && !got_row) {
+        if (source_end) {
+          ret = OB_ITER_END;
+        } else {
+          continue;
+        }
+      }
+    } else {
+      ret = ObTableScanOp::inner_get_next_row_implement();
+    }
+    if (OB_FAIL(ret)) {
       if (OB_ITER_END != ret) {
       }
     } else if (OB_FAIL(get_output_fts_col_expr_by_type(T_FUN_SYS_DOC_ID, doc_id_expr))) {

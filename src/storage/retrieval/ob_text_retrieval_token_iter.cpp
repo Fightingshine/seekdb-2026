@@ -72,10 +72,9 @@ int ObTextRetrievalTokenIter::init(const ObTextRetrievalScanIterParam &iter_para
       OB_ISNULL(inv_scan_domain_id_col_) || OB_ISNULL(allocator_) || OB_ISNULL(mem_context_.ref_context())) {
     ret = OB_ERR_UNEXPECTED;
     LOG_WARN("inv_idx_scan_iter or eval_ctx is NULL", K(ret), K_(inv_idx_scan_iter), KPC_(eval_ctx), KPC_(inv_idx_scan_param), KP(allocator_), KP(mem_context_.ref_context()));
-  } else if (!need_calc_relevance()) {
-  } else if (OB_ISNULL(relevance_expr_) || OB_ISNULL(inv_idx_agg_expr_) || OB_ISNULL(inv_idx_agg_iter_)) {
-    ret = OB_ERR_UNEXPECTED;
-  } else if (OB_ISNULL(inv_scan_doc_length_col_)) {
+  } else if (need_calc_relevance()
+             && (OB_ISNULL(relevance_expr_) || OB_ISNULL(inv_idx_agg_expr_)
+                 || OB_ISNULL(inv_idx_agg_iter_) || OB_ISNULL(inv_scan_doc_length_col_))) {
     ret = OB_ERR_UNEXPECTED;
   } else if (OB_FAIL(init_calc_exprs_in_relevance_expr())) {
   } else if (OB_ISNULL(skip_ = sql::to_bit_vector(
@@ -203,7 +202,7 @@ int ObTextRetrievalTokenIter::get_next_row()
   int ret = OB_SUCCESS;
   if (IS_NOT_INIT) {
     ret = OB_NOT_INIT;
-  } else if (!token_doc_cnt_calculated_ && OB_FAIL(estimate_token_doc_cnt())) {
+  } else if (need_calc_relevance() && !token_doc_cnt_calculated_ && OB_FAIL(estimate_token_doc_cnt())) {
   } else if (OB_FAIL(query::das_scan_next_row(inv_idx_scan_iter_))) {
     if (OB_UNLIKELY(OB_ITER_END != ret)) {
     }
@@ -242,7 +241,7 @@ int ObTextRetrievalTokenIter::get_next_batch(const int64_t capacity, int64_t &co
   count = 0;
   if (IS_NOT_INIT) {
     ret = OB_NOT_INIT;
-  } else if (!token_doc_cnt_calculated_ && OB_FAIL(estimate_token_doc_cnt())) {
+  } else if (need_calc_relevance() && !token_doc_cnt_calculated_ && OB_FAIL(estimate_token_doc_cnt())) {
   } else if (OB_FAIL(query::das_scan_next_rows(
                  inv_idx_scan_iter_, count, OB_MIN(max_batch_size_, capacity)))) {
     if (OB_UNLIKELY(OB_ITER_END != ret)) {
@@ -463,7 +462,9 @@ void ObTextRetrievalDaaTTokenIter::reset()
 {
   relevance_.reset();
   doc_id_.reset();
-  token_iter_->reset();
+  if (OB_NOT_NULL(token_iter_)) {
+    token_iter_->reset();
+  }
   cur_idx_ = -1;
   count_ = 0;
 }
@@ -476,7 +477,9 @@ int ObTextRetrievalDaaTTokenIter::get_next_row() {
   } else if (!eval_ctx_->is_vectorized() && (OB_FAIL(token_iter_->get_next_row()))) {
     if (OB_UNLIKELY(OB_ITER_END != ret)) {
     }
-  } else if (!eval_ctx_->is_vectorized() && FALSE_IT(count_ = 1)) {
+  } else if (!eval_ctx_->is_vectorized()) {
+    count_ = 1;
+    need_load = true;
   } else if (eval_ctx_->is_vectorized() && OB_FAIL(token_iter_->get_next_batch(max_batch_size_, count_))) {
     if (OB_UNLIKELY(OB_ITER_END != ret)) {
     } else if (count_ != 0) {
@@ -487,7 +490,13 @@ int ObTextRetrievalDaaTTokenIter::get_next_row() {
     need_load = true;
   }
   if (OB_SUCC(ret) && need_load) {
-    if (OB_NOT_NULL(relevance_expr_)) {
+    if (!eval_ctx_->is_vectorized()) {
+      cur_idx_ = 0;
+      if (OB_FAIL(doc_id_[0].from_datum(inv_scan_domain_id_col_->locate_expr_datum(*eval_ctx_)))) {
+      } else if (OB_NOT_NULL(relevance_expr_)) {
+        relevance_[0] = relevance_expr_->locate_expr_datum(*eval_ctx_).get_double();
+      }
+    } else if (OB_NOT_NULL(relevance_expr_)) {
       if (OB_FAIL(save_relevances_and_docids())) {
       }
     } else if (OB_FAIL(save_docids())) {
@@ -584,6 +593,9 @@ int ObTextRetrievalDaaTTokenIter::get_curr_score(double &score) const
     ret = OB_ARRAY_OUT_OF_RANGE;
   } else if (relevance_expr_) {
     score = relevance_[cur_idx_];
+  } else {
+    // Membership, not BM25: the merge collector still counts matched dimensions.
+    score = 1.0;
   }
   return ret;
 }
