@@ -24,6 +24,7 @@
 #include "lib/charset/ob_charset_string_helper.h"
 #include "sql/engine/px/ob_px_sqc_handler.h"
 #include "sql/engine/expr/ob_expr_json_func_helper.h"
+#include "sql/engine/expr/ob_expr_lob_utils.h"
 #include "common/udt/ob_collection_type.h"
 #include "share/config/ob_server_config.h"
 #include "share/ob_lob_access_utils.h"
@@ -44,6 +45,14 @@ OB_SERIALIZE_MEMBER((ObSelectIntoSpec, ObOpSpec), into_type_, user_vars_, outfil
 int ObSelectIntoOp::inner_open()
 {
   int ret = OB_SUCCESS;
+  if (MY_SPEC.outfile_name_.is_string_type() && file_sql::is_config(MY_SPEC.outfile_name_.get_string())) {
+    void *memory=ctx_.get_allocator().alloc(sizeof(file_sql::CopyWriter));
+    if (memory==nullptr) return OB_ALLOCATE_MEMORY_FAILED;
+    copy_writer_=new(memory) file_sql::CopyWriter();
+    opened_=true;
+    return copy_writer_->open(MY_SPEC.outfile_name_.get_string(),*ctx_.get_my_session());
+  }
+
   ObSQLSessionInfo *session = NULL;
   if (OB_ISNULL(session = ctx_.get_my_session())) {
     ret = OB_ERR_UNEXPECTED;
@@ -186,8 +195,61 @@ int ObSelectIntoOp::calc_outfile_path()
   }
   return ret;
 }
+int ObSelectIntoOp::copy_file_rows()
+{
+  int ret=OB_SUCCESS;
+  int64_t count=0;
+  std::vector<char> buffer(1024);
+  ObArenaAllocator copy_memory("FileSqlCopy");
+  while (OB_SUCC(ret)) {
+    clear_evaluated_flag();
+    ret=child_->get_next_row();
+    if (ret!=OB_SUCCESS) break;
+    OZ (ctx_.check_status());
+    copy_memory.reuse();
+    std::vector<file_sql::Cell> row;
+    for (int64_t i=0; OB_SUCC(ret) && i<MY_SPEC.select_exprs_.count(); ++i) {
+      ObExpr *expr=MY_SPEC.select_exprs_.at(i);
+      ObDatum *datum=nullptr;
+      OZ (expr->eval(eval_ctx_,datum));
+      file_sql::Cell cell;
+      if (OB_SUCC(ret)) {
+        cell.null=datum->is_null();
+        if (!cell.null) {
+          ObObj value;
+          OZ (datum->to_obj(value,expr->obj_meta_));
+          if (OB_SUCC(ret) && (ob_is_string_type(expr->datum_meta_.type_) || ob_is_text_tc(expr->datum_meta_.type_))) {
+            ObString text;
+            OZ (ObTextStringHelper::read_real_string_data(ctx_, &copy_memory, value, text));
+            if (OB_SUCC(ret) && text.length()>static_cast<int64_t>(file_sql::MAX_RECORD)) ret=OB_SIZE_OVERFLOW;
+            if (OB_SUCC(ret)) cell.text.assign(text.ptr(),text.length());
+          } else {
+          int64_t pos=0;
+          ObObjPrintParams params; params.tz_info_=ctx_.get_my_session()->get_timezone_info();
+          while (OB_SUCC(ret)) {
+            pos=0; ret=value.print_plain_str_literal(buffer.data(),buffer.size(),pos,params);
+            if (ret==OB_SIZE_OVERFLOW && buffer.size()<file_sql::MAX_RECORD) { buffer.resize(std::min(buffer.size()*2,file_sql::MAX_RECORD)); ret=OB_SUCCESS; }
+            else break;
+          }
+          if (OB_SUCC(ret)) cell.text.assign(buffer.data(),pos);
+          }
+        }
+      }
+      row.push_back(std::move(cell));
+    }
+    OZ (copy_writer_->write(row));
+    ++count;
+  }
+  if (ret==OB_ITER_END) {
+    ret=copy_writer_->finish();
+    if (OB_SUCC(ret)) { ctx_.get_physical_plan_ctx()->set_affected_rows(count); ret=OB_ITER_END; }
+  }
+  return ret;
+}
+
 int ObSelectIntoOp::inner_get_next_row()
 {
+  if (copy_writer_!=nullptr) return copy_file_rows();
   int ret = 0 == top_limit_cnt_ ? OB_ITER_END : OB_SUCCESS;
   int64_t row_count = 0;
   const ObItemType into_type = MY_SPEC.into_type_;
@@ -236,6 +298,11 @@ int ObSelectIntoOp::inner_get_next_row()
 
 int ObSelectIntoOp::inner_get_next_batch(const int64_t max_row_cnt)
 {
+  if (copy_writer_!=nullptr) {
+    int ret=copy_file_rows();
+    if (ret==OB_ITER_END) { brs_.size_=0; brs_.end_=true; ret=OB_SUCCESS; }
+    return ret;
+  }
   int ret = OB_SUCCESS;
   const ObBatchRows *child_brs = NULL;
   int64_t batch_size = min(max_row_cnt, MY_SPEC.max_batch_size_);
@@ -324,6 +391,7 @@ int ObSelectIntoOp::inner_rescan()
 
 int ObSelectIntoOp::inner_close()
 {
+  if (copy_writer_!=nullptr) { copy_writer_->~CopyWriter(); copy_writer_=nullptr; }
   int ret = OB_SUCCESS;
   if (OB_NOT_NULL(data_writer_) && OB_FAIL(data_writer_->close_data_writer())) {
   }
@@ -1275,6 +1343,7 @@ int ObSelectIntoOp::new_data_writer(ObExternalFileWriter *&data_writer)
 
 void ObSelectIntoOp::destroy()
 {
+  if (copy_writer_!=nullptr) { copy_writer_->~CopyWriter(); copy_writer_=nullptr; }
   if (OB_NOT_NULL(data_writer_)) {
     data_writer_->~ObExternalFileWriter();
   }

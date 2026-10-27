@@ -15,6 +15,7 @@
  */
 
 #define USING_LOG_PREFIX SQL_RESV
+#include "sql/engine/basic/file_sql.h"
 
 #include "config_bridge.h"
 #include "share/config/ob_config_helper.h"
@@ -121,6 +122,16 @@ int ObResolverUtils::get_all_function_table_column_names(const TableItem &table_
                                                          ObIArray<ObString> &column_names)
 {
   int ret = OB_SUCCESS;
+  if (file_sql::is_table(table_item.function_table_expr_)) {
+    file_sql::Config config;
+    OZ (file_sql::unpack(static_cast<const ObConstRawExpr *>(table_item.function_table_expr_)->get_value().get_string(), config));
+    for (const file_sql::Column &col : config.columns) {
+      ObString name;
+      OZ (ob_write_string(*params.allocator_, ObString(col.name.size(),col.name.data()), name));
+      OZ (column_names.push_back(name));
+    }
+    return ret;
+  }
   ObRawExpr *table_expr = NULL;
   ObPLPackageGuard *package_guard = nullptr;
   const ObUserDefinedType *user_type = NULL;

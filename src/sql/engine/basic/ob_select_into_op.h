@@ -18,6 +18,7 @@
 #define SRC_SQL_ENGINE_BASIC_OB_SELECT_INTO_OP_H_
 
 #include "sql/engine/ob_operator.h"
+#include "sql/engine/basic/file_sql.h"
 #include "lib/file/ob_file.h"
 #include "sql/engine/cmd/ob_load_data_parser.h"
 #include "sql/engine/basic/ob_select_into_basic.h"
@@ -100,6 +101,7 @@ class ObSelectIntoOp : public ObOperator
 public:
   ObSelectIntoOp(ObExecContext &exec_ctx, const ObOpSpec &spec, ObOpInput *input)
     : ObOperator(exec_ctx, spec, input),
+      copy_writer_(nullptr),
       top_limit_cnt_(INT64_MAX),
       is_first_(true),
       field_str_(),
@@ -187,6 +189,8 @@ public:
     int64_t pos_;
   };
 
+  int copy_file_rows();
+  file_sql::CopyWriter *copy_writer_;
   virtual int inner_open() override;
   virtual int inner_close() override;
   virtual int inner_rescan() override;
