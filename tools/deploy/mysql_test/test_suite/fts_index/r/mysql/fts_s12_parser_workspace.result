@@ -1,0 +1,1139 @@
+DROP DATABASE IF EXISTS fts_s12_parser_workspace;
+CREATE DATABASE fts_s12_parser_workspace;
+USE fts_s12_parser_workspace;
+SET NAMES utf8mb4;
+result_format: 4
+SELECT 0 AS sample, TOKENIZE(CONVERT(X'416c70686120424554412067616d6d6120313233' USING utf8mb4),'beng','[{"output":"all"}]');
++--------+----------------------------------------------------------------------------------------------------------+
+| sample | TOKENIZE(CONVERT(X'416c70686120424554412067616d6d6120313233' USING utf8mb4),'beng','[{"output":"all"}]') |
++--------+----------------------------------------------------------------------------------------------------------+
+|      0 | {"tokens": [{"123": 1}, {"gamma": 1}, {"alpha": 1}, {"beta": 1}], "doc_len": 4}                          |
++--------+----------------------------------------------------------------------------------------------------------+
+SELECT 0 AS sample, TOKENIZE(CONVERT(X'416c70686120424554412067616d6d6120313233' USING utf8mb4),'ik','[{"output":"all"}]');
++--------+--------------------------------------------------------------------------------------------------------+
+| sample | TOKENIZE(CONVERT(X'416c70686120424554412067616d6d6120313233' USING utf8mb4),'ik','[{"output":"all"}]') |
++--------+--------------------------------------------------------------------------------------------------------+
+|      0 | {"tokens": [{"123": 1}, {"gamma": 1}, {"alpha": 1}, {"beta": 1}], "doc_len": 4}                        |
++--------+--------------------------------------------------------------------------------------------------------+
+SELECT 1 AS sample, TOKENIZE(CONVERT(X'4d6958654420612e622c6321643f452d465f472f4869' USING utf8mb4),'beng','[{"output":"all"}]');
++--------+--------------------------------------------------------------------------------------------------------------+
+| sample | TOKENIZE(CONVERT(X'4d6958654420612e622c6321643f452d465f472f4869' USING utf8mb4),'beng','[{"output":"all"}]') |
++--------+--------------------------------------------------------------------------------------------------------------+
+|      1 | {"tokens": [{"mixed": 1}], "doc_len": 1}                                                                     |
++--------+--------------------------------------------------------------------------------------------------------------+
+SELECT 1 AS sample, TOKENIZE(CONVERT(X'4d6958654420612e622c6321643f452d465f472f4869' USING utf8mb4),'ik','[{"output":"all"}]');
++--------+------------------------------------------------------------------------------------------------------------+
+| sample | TOKENIZE(CONVERT(X'4d6958654420612e622c6321643f452d465f472f4869' USING utf8mb4),'ik','[{"output":"all"}]') |
++--------+------------------------------------------------------------------------------------------------------------+
+|      1 | {"tokens": [{"hi": 1}, {"a.b": 1}, {"c": 1}, {"mixed": 1}, {"e-f_g": 1}, {"d": 1}], "doc_len": 6}          |
++--------+------------------------------------------------------------------------------------------------------------+
+SELECT 2 AS sample, TOKENIZE(CONVERT(X'e695b0e68daee5ba93e585a8e69687e7b4a2e5bc95204f6365616e42617365' USING utf8mb4),'beng','[{"output":"all"}]');
++--------+--------------------------------------------------------------------------------------------------------------------------------+
+| sample | TOKENIZE(CONVERT(X'e695b0e68daee5ba93e585a8e69687e7b4a2e5bc95204f6365616e42617365' USING utf8mb4),'beng','[{"output":"all"}]') |
++--------+--------------------------------------------------------------------------------------------------------------------------------+
+|      2 | {"tokens": [{"oceanbase": 1}, {"数据库全文索引": 1}], "doc_len": 2}                                                            |
++--------+--------------------------------------------------------------------------------------------------------------------------------+
+SELECT 2 AS sample, TOKENIZE(CONVERT(X'e695b0e68daee5ba93e585a8e69687e7b4a2e5bc95204f6365616e42617365' USING utf8mb4),'ik','[{"output":"all"}]');
++--------+------------------------------------------------------------------------------------------------------------------------------+
+| sample | TOKENIZE(CONVERT(X'e695b0e68daee5ba93e585a8e69687e7b4a2e5bc95204f6365616e42617365' USING utf8mb4),'ik','[{"output":"all"}]') |
++--------+------------------------------------------------------------------------------------------------------------------------------+
+|      2 | {"tokens": [{"oceanbase": 1}, {"数据库": 1}, {"全文索引": 1}], "doc_len": 3}                                                 |
++--------+------------------------------------------------------------------------------------------------------------------------------+
+SELECT 3 AS sample, TOKENIZE(CONVERT(X'e4b8ade58d8ee4babae6b091e585b1e5928ce59bbd20e4b880e799bee4ba8ce58d81e4b889e4b8aae88bb9e69e9c20e4ba8ce58d81e585ace9878c' USING utf8mb4),'beng','[{"output":"all"}]');
++--------+----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------+
+| sample | TOKENIZE(CONVERT(X'e4b8ade58d8ee4babae6b091e585b1e5928ce59bbd20e4b880e799bee4ba8ce58d81e4b889e4b8aae88bb9e69e9c20e4ba8ce58d81e585ace9878c' USING utf8mb4),'beng','[{"output":"all"}]') |
++--------+----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------+
+|      3 | {"tokens": [{"一百二十三个苹果": 1}, {"中华人民共和国": 1}, {"二十公里": 1}], "doc_len": 3}                                                                                            |
++--------+----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------+
+SELECT 3 AS sample, TOKENIZE(CONVERT(X'e4b8ade58d8ee4babae6b091e585b1e5928ce59bbd20e4b880e799bee4ba8ce58d81e4b889e4b8aae88bb9e69e9c20e4ba8ce58d81e585ace9878c' USING utf8mb4),'ik','[{"output":"all"}]');
++--------+--------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------+
+| sample | TOKENIZE(CONVERT(X'e4b8ade58d8ee4babae6b091e585b1e5928ce59bbd20e4b880e799bee4ba8ce58d81e4b889e4b8aae88bb9e69e9c20e4ba8ce58d81e585ace9878c' USING utf8mb4),'ik','[{"output":"all"}]') |
++--------+--------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------+
+|      3 | {"tokens": [{"公里": 1}, {"个": 1}, {"一百二十三": 1}, {"苹果": 1}, {"二十": 1}, {"中华人民共和国": 1}], "doc_len": 6}                                                               |
++--------+--------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------+
+SELECT 4 AS sample, TOKENIZE(CONVERT(X'' USING utf8mb4),'beng','[{"output":"all"}]');
++--------+------------------------------------------------------------------+
+| sample | TOKENIZE(CONVERT(X'' USING utf8mb4),'beng','[{"output":"all"}]') |
++--------+------------------------------------------------------------------+
+|      4 | {"tokens": [], "doc_len": 0}                                     |
++--------+------------------------------------------------------------------+
+SELECT 4 AS sample, TOKENIZE(CONVERT(X'' USING utf8mb4),'ik','[{"output":"all"}]');
++--------+----------------------------------------------------------------+
+| sample | TOKENIZE(CONVERT(X'' USING utf8mb4),'ik','[{"output":"all"}]') |
++--------+----------------------------------------------------------------+
+|      4 | {"tokens": [], "doc_len": 0}                                   |
++--------+----------------------------------------------------------------+
+SELECT 5 AS sample, TOKENIZE(CAST(NULL AS CHAR CHARACTER SET utf8mb4),'beng','[{"output":"all"}]');
++--------+--------------------------------------------------------------------------------+
+| sample | TOKENIZE(CAST(NULL AS CHAR CHARACTER SET utf8mb4),'beng','[{"output":"all"}]') |
++--------+--------------------------------------------------------------------------------+
+|      5 | {"tokens": [], "doc_len": 0}                                                   |
++--------+--------------------------------------------------------------------------------+
+SELECT 5 AS sample, TOKENIZE(CAST(NULL AS CHAR CHARACTER SET utf8mb4),'ik','[{"output":"all"}]');
++--------+------------------------------------------------------------------------------+
+| sample | TOKENIZE(CAST(NULL AS CHAR CHARACTER SET utf8mb4),'ik','[{"output":"all"}]') |
++--------+------------------------------------------------------------------------------+
+|      5 | {"tokens": [], "doc_len": 0}                                                 |
++--------+------------------------------------------------------------------------------+
+SELECT 6 AS sample, TOKENIZE(CONVERT(X'efbc8120205c74' USING utf8mb4),'beng','[{"output":"all"}]');
++--------+--------------------------------------------------------------------------------+
+| sample | TOKENIZE(CONVERT(X'efbc8120205c74' USING utf8mb4),'beng','[{"output":"all"}]') |
++--------+--------------------------------------------------------------------------------+
+|      6 | {"tokens": [{"！": 1}], "doc_len": 1}                                          |
++--------+--------------------------------------------------------------------------------+
+SELECT 6 AS sample, TOKENIZE(CONVERT(X'efbc8120205c74' USING utf8mb4),'ik','[{"output":"all"}]');
++--------+------------------------------------------------------------------------------+
+| sample | TOKENIZE(CONVERT(X'efbc8120205c74' USING utf8mb4),'ik','[{"output":"all"}]') |
++--------+------------------------------------------------------------------------------+
+|      6 | {"tokens": [{"t": 1}], "doc_len": 1}                                         |
++--------+------------------------------------------------------------------------------+
+SELECT 7 AS sample, TOKENIZE(CONVERT(X'436166c3a9206361666520434146c389206e61c3af76652053747261c39f65' USING utf8mb4),'beng','[{"output":"all"}]');
++--------+--------------------------------------------------------------------------------------------------------------------------------+
+| sample | TOKENIZE(CONVERT(X'436166c3a9206361666520434146c389206e61c3af76652053747261c39f65' USING utf8mb4),'beng','[{"output":"all"}]') |
++--------+--------------------------------------------------------------------------------------------------------------------------------+
+|      7 | {"tokens": [{"café": 3}, {"straße": 1}, {"naïve": 1}], "doc_len": 5}                                                           |
++--------+--------------------------------------------------------------------------------------------------------------------------------+
+SELECT 7 AS sample, TOKENIZE(CONVERT(X'436166c3a9206361666520434146c389206e61c3af76652053747261c39f65' USING utf8mb4),'ik','[{"output":"all"}]');
++--------+------------------------------------------------------------------------------------------------------------------------------+
+| sample | TOKENIZE(CONVERT(X'436166c3a9206361666520434146c389206e61c3af76652053747261c39f65' USING utf8mb4),'ik','[{"output":"all"}]') |
++--------+------------------------------------------------------------------------------------------------------------------------------+
+|      7 | {"tokens": [{"cafe": 1}, {"caf": 2}, {"ve": 1}, {"e": 1}, {"na": 1}, {"stra": 1}], "doc_len": 7}                             |
++--------+------------------------------------------------------------------------------------------------------------------------------+
+SELECT 8 AS sample, TOKENIZE(CONVERT(X'f09f91a8e2808df09f91a9e2808df09f91a620656d6f6a6920f0a0aeb720efbc91efbc92efbc93' USING utf8mb4),'beng','[{"output":"all"}]');
++--------+------------------------------------------------------------------------------------------------------------------------------------------------+
+| sample | TOKENIZE(CONVERT(X'f09f91a8e2808df09f91a9e2808df09f91a620656d6f6a6920f0a0aeb720efbc91efbc92efbc93' USING utf8mb4),'beng','[{"output":"all"}]') |
++--------+------------------------------------------------------------------------------------------------------------------------------------------------+
+|      8 | {"tokens": [{"emoji": 1}, {"𠮷": 1}, {"１２３": 1}, {"👨‍👩‍👦": 1}], "doc_len": 4}                                                               |
++--------+------------------------------------------------------------------------------------------------------------------------------------------------+
+SELECT 8 AS sample, TOKENIZE(CONVERT(X'f09f91a8e2808df09f91a9e2808df09f91a620656d6f6a6920f0a0aeb720efbc91efbc92efbc93' USING utf8mb4),'ik','[{"output":"all"}]');
++--------+----------------------------------------------------------------------------------------------------------------------------------------------+
+| sample | TOKENIZE(CONVERT(X'f09f91a8e2808df09f91a9e2808df09f91a620656d6f6a6920f0a0aeb720efbc91efbc92efbc93' USING utf8mb4),'ik','[{"output":"all"}]') |
++--------+----------------------------------------------------------------------------------------------------------------------------------------------+
+|      8 | {"tokens": [{"emoji": 1}, {"１２３": 1}], "doc_len": 2}                                                                                      |
++--------+----------------------------------------------------------------------------------------------------------------------------------------------+
+SELECT 9 AS sample, TOKENIZE(CONVERT(X'6161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161612073686f727420414c504841' USING utf8mb4),'beng','[{"output":"all"}]');
++--------+-----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------+
+| sample | TOKENIZE(CONVERT(X'6161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161612073686f727420414c504841' USING utf8mb4),'beng','[{"outp |
++--------+-----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------+
+|      9 | {"tokens": [{"short": 1}, {"alpha": 1}], "doc_len": 2}                                                                                                                                                                                                          |
++--------+-----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------+
+SELECT 9 AS sample, TOKENIZE(CONVERT(X'6161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161612073686f727420414c504841' USING utf8mb4),'ik','[{"output":"all"}]');
++--------+-----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------+
+| sample | TOKENIZE(CONVERT(X'6161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161612073686f727420414c504841' USING utf8mb4),'ik','[{"output |
++--------+-----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------+
+|      9 | {"tokens": [{"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa": 1}, {"short": 1}, {"alpha": 1}], "doc_len": 3}                                                                                                       |
++--------+-----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------+
+SELECT 10 AS sample, TOKENIZE(CONVERT(X'e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e69c80e5908ee4b880e4b8aae8af8d' USING utf8mb4),'beng','[{"output":"all"}]');
++--------+-----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------+
+| sample | TOKENIZE(CONVERT(X'e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba |
++--------+-----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------+
+|     10 | {"tokens": [{"最后一个词": 1}, {"数据库": 700}], "doc_len": 701}                                                                                                                                                                                                |
++--------+-----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------+
+SELECT 10 AS sample, TOKENIZE(CONVERT(X'e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e69c80e5908ee4b880e4b8aae8af8d' USING utf8mb4),'ik','[{"output":"all"}]');
++--------+-----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------+
+| sample | TOKENIZE(CONVERT(X'e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba9320e695b0e68daee5ba |
++--------+-----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------+
+|     10 | {"tokens": [{"后": 2}, {"据": 1400}, {"数据库": 700}, {"个": 2}, {"最": 2}, {"库": 1400}, {"最后": 1}, {"一个词": 1}, {"数": 1400}, {"一": 2}, {"词": 2}], "doc_len": 4912}                                                                                     |
++--------+-----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------+
+SELECT 11 AS sample, TOKENIZE(CONVERT(X'616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c7068612062657461206f6d656761' USING utf8mb4),'beng','[{"output":"all"}]');
++--------+-----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------+
+| sample | TOKENIZE(CONVERT(X'616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265 |
++--------+-----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------+
+|     11 | {"tokens": [{"omega": 1}, {"alpha": 900}, {"beta": 900}], "doc_len": 1801}                                                                                                                                                                                      |
++--------+-----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------+
+SELECT 11 AS sample, TOKENIZE(CONVERT(X'616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c7068612062657461206f6d656761' USING utf8mb4),'ik','[{"output":"all"}]');
++--------+-----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------+
+| sample | TOKENIZE(CONVERT(X'616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265746120616c706861206265 |
++--------+-----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------+
+|     11 | {"tokens": [{"omega": 1}, {"alpha": 900}, {"beta": 900}], "doc_len": 1801}                                                                                                                                                                                      |
++--------+-----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------+
+SELECT 0 AS ascii_byte, TOKENIZE(CONVERT(X'416c706861004245544120313233207a5a' USING utf8mb4),'beng','[{"output":"all"}]');
++------------+----------------------------------------------------------------------------------------------------+
+| ascii_byte | TOKENIZE(CONVERT(X'416c706861004245544120313233207a5a' USING utf8mb4),'beng','[{"output":"all"}]') |
++------------+----------------------------------------------------------------------------------------------------+
+|          0 | {"tokens": [{"123": 1}, {"alpha": 1}, {"beta": 1}], "doc_len": 3}                                  |
++------------+----------------------------------------------------------------------------------------------------+
+SELECT 1 AS ascii_byte, TOKENIZE(CONVERT(X'416c706861014245544120313233207a5a' USING utf8mb4),'beng','[{"output":"all"}]');
++------------+----------------------------------------------------------------------------------------------------+
+| ascii_byte | TOKENIZE(CONVERT(X'416c706861014245544120313233207a5a' USING utf8mb4),'beng','[{"output":"all"}]') |
++------------+----------------------------------------------------------------------------------------------------+
+|          1 | {"tokens": [{"123": 1}, {"alpha": 1}, {"beta": 1}], "doc_len": 3}                                  |
++------------+----------------------------------------------------------------------------------------------------+
+SELECT 2 AS ascii_byte, TOKENIZE(CONVERT(X'416c706861024245544120313233207a5a' USING utf8mb4),'beng','[{"output":"all"}]');
++------------+----------------------------------------------------------------------------------------------------+
+| ascii_byte | TOKENIZE(CONVERT(X'416c706861024245544120313233207a5a' USING utf8mb4),'beng','[{"output":"all"}]') |
++------------+----------------------------------------------------------------------------------------------------+
+|          2 | {"tokens": [{"123": 1}, {"alpha": 1}, {"beta": 1}], "doc_len": 3}                                  |
++------------+----------------------------------------------------------------------------------------------------+
+SELECT 3 AS ascii_byte, TOKENIZE(CONVERT(X'416c706861034245544120313233207a5a' USING utf8mb4),'beng','[{"output":"all"}]');
++------------+----------------------------------------------------------------------------------------------------+
+| ascii_byte | TOKENIZE(CONVERT(X'416c706861034245544120313233207a5a' USING utf8mb4),'beng','[{"output":"all"}]') |
++------------+----------------------------------------------------------------------------------------------------+
+|          3 | {"tokens": [{"123": 1}, {"alpha": 1}, {"beta": 1}], "doc_len": 3}                                  |
++------------+----------------------------------------------------------------------------------------------------+
+SELECT 4 AS ascii_byte, TOKENIZE(CONVERT(X'416c706861044245544120313233207a5a' USING utf8mb4),'beng','[{"output":"all"}]');
++------------+----------------------------------------------------------------------------------------------------+
+| ascii_byte | TOKENIZE(CONVERT(X'416c706861044245544120313233207a5a' USING utf8mb4),'beng','[{"output":"all"}]') |
++------------+----------------------------------------------------------------------------------------------------+
+|          4 | {"tokens": [{"123": 1}, {"alpha": 1}, {"beta": 1}], "doc_len": 3}                                  |
++------------+----------------------------------------------------------------------------------------------------+
+SELECT 5 AS ascii_byte, TOKENIZE(CONVERT(X'416c706861054245544120313233207a5a' USING utf8mb4),'beng','[{"output":"all"}]');
++------------+----------------------------------------------------------------------------------------------------+
+| ascii_byte | TOKENIZE(CONVERT(X'416c706861054245544120313233207a5a' USING utf8mb4),'beng','[{"output":"all"}]') |
++------------+----------------------------------------------------------------------------------------------------+
+|          5 | {"tokens": [{"123": 1}, {"alpha": 1}, {"beta": 1}], "doc_len": 3}                                  |
++------------+----------------------------------------------------------------------------------------------------+
+SELECT 6 AS ascii_byte, TOKENIZE(CONVERT(X'416c706861064245544120313233207a5a' USING utf8mb4),'beng','[{"output":"all"}]');
++------------+----------------------------------------------------------------------------------------------------+
+| ascii_byte | TOKENIZE(CONVERT(X'416c706861064245544120313233207a5a' USING utf8mb4),'beng','[{"output":"all"}]') |
++------------+----------------------------------------------------------------------------------------------------+
+|          6 | {"tokens": [{"123": 1}, {"alpha": 1}, {"beta": 1}], "doc_len": 3}                                  |
++------------+----------------------------------------------------------------------------------------------------+
+SELECT 7 AS ascii_byte, TOKENIZE(CONVERT(X'416c706861074245544120313233207a5a' USING utf8mb4),'beng','[{"output":"all"}]');
++------------+----------------------------------------------------------------------------------------------------+
+| ascii_byte | TOKENIZE(CONVERT(X'416c706861074245544120313233207a5a' USING utf8mb4),'beng','[{"output":"all"}]') |
++------------+----------------------------------------------------------------------------------------------------+
+|          7 | {"tokens": [{"123": 1}, {"alpha": 1}, {"beta": 1}], "doc_len": 3}                                  |
++------------+----------------------------------------------------------------------------------------------------+
+SELECT 8 AS ascii_byte, TOKENIZE(CONVERT(X'416c706861084245544120313233207a5a' USING utf8mb4),'beng','[{"output":"all"}]');
++------------+----------------------------------------------------------------------------------------------------+
+| ascii_byte | TOKENIZE(CONVERT(X'416c706861084245544120313233207a5a' USING utf8mb4),'beng','[{"output":"all"}]') |
++------------+----------------------------------------------------------------------------------------------------+
+|          8 | {"tokens": [{"123": 1}, {"alpha": 1}, {"beta": 1}], "doc_len": 3}                                  |
++------------+----------------------------------------------------------------------------------------------------+
+SELECT 9 AS ascii_byte, TOKENIZE(CONVERT(X'416c706861094245544120313233207a5a' USING utf8mb4),'beng','[{"output":"all"}]');
++------------+----------------------------------------------------------------------------------------------------+
+| ascii_byte | TOKENIZE(CONVERT(X'416c706861094245544120313233207a5a' USING utf8mb4),'beng','[{"output":"all"}]') |
++------------+----------------------------------------------------------------------------------------------------+
+|          9 | {"tokens": [{"123": 1}, {"alpha": 1}, {"beta": 1}], "doc_len": 3}                                  |
++------------+----------------------------------------------------------------------------------------------------+
+SELECT 10 AS ascii_byte, TOKENIZE(CONVERT(X'416c7068610a4245544120313233207a5a' USING utf8mb4),'beng','[{"output":"all"}]');
++------------+----------------------------------------------------------------------------------------------------+
+| ascii_byte | TOKENIZE(CONVERT(X'416c7068610a4245544120313233207a5a' USING utf8mb4),'beng','[{"output":"all"}]') |
++------------+----------------------------------------------------------------------------------------------------+
+|         10 | {"tokens": [{"123": 1}, {"alpha": 1}, {"beta": 1}], "doc_len": 3}                                  |
++------------+----------------------------------------------------------------------------------------------------+
+SELECT 11 AS ascii_byte, TOKENIZE(CONVERT(X'416c7068610b4245544120313233207a5a' USING utf8mb4),'beng','[{"output":"all"}]');
++------------+----------------------------------------------------------------------------------------------------+
+| ascii_byte | TOKENIZE(CONVERT(X'416c7068610b4245544120313233207a5a' USING utf8mb4),'beng','[{"output":"all"}]') |
++------------+----------------------------------------------------------------------------------------------------+
+|         11 | {"tokens": [{"123": 1}, {"alpha": 1}, {"beta": 1}], "doc_len": 3}                                  |
++------------+----------------------------------------------------------------------------------------------------+
+SELECT 12 AS ascii_byte, TOKENIZE(CONVERT(X'416c7068610c4245544120313233207a5a' USING utf8mb4),'beng','[{"output":"all"}]');
++------------+----------------------------------------------------------------------------------------------------+
+| ascii_byte | TOKENIZE(CONVERT(X'416c7068610c4245544120313233207a5a' USING utf8mb4),'beng','[{"output":"all"}]') |
++------------+----------------------------------------------------------------------------------------------------+
+|         12 | {"tokens": [{"123": 1}, {"alpha": 1}, {"beta": 1}], "doc_len": 3}                                  |
++------------+----------------------------------------------------------------------------------------------------+
+SELECT 13 AS ascii_byte, TOKENIZE(CONVERT(X'416c7068610d4245544120313233207a5a' USING utf8mb4),'beng','[{"output":"all"}]');
++------------+----------------------------------------------------------------------------------------------------+
+| ascii_byte | TOKENIZE(CONVERT(X'416c7068610d4245544120313233207a5a' USING utf8mb4),'beng','[{"output":"all"}]') |
++------------+----------------------------------------------------------------------------------------------------+
+|         13 | {"tokens": [{"123": 1}, {"alpha": 1}, {"beta": 1}], "doc_len": 3}                                  |
++------------+----------------------------------------------------------------------------------------------------+
+SELECT 14 AS ascii_byte, TOKENIZE(CONVERT(X'416c7068610e4245544120313233207a5a' USING utf8mb4),'beng','[{"output":"all"}]');
++------------+----------------------------------------------------------------------------------------------------+
+| ascii_byte | TOKENIZE(CONVERT(X'416c7068610e4245544120313233207a5a' USING utf8mb4),'beng','[{"output":"all"}]') |
++------------+----------------------------------------------------------------------------------------------------+
+|         14 | {"tokens": [{"123": 1}, {"alpha": 1}, {"beta": 1}], "doc_len": 3}                                  |
++------------+----------------------------------------------------------------------------------------------------+
+SELECT 15 AS ascii_byte, TOKENIZE(CONVERT(X'416c7068610f4245544120313233207a5a' USING utf8mb4),'beng','[{"output":"all"}]');
++------------+----------------------------------------------------------------------------------------------------+
+| ascii_byte | TOKENIZE(CONVERT(X'416c7068610f4245544120313233207a5a' USING utf8mb4),'beng','[{"output":"all"}]') |
++------------+----------------------------------------------------------------------------------------------------+
+|         15 | {"tokens": [{"123": 1}, {"alpha": 1}, {"beta": 1}], "doc_len": 3}                                  |
++------------+----------------------------------------------------------------------------------------------------+
+SELECT 16 AS ascii_byte, TOKENIZE(CONVERT(X'416c706861104245544120313233207a5a' USING utf8mb4),'beng','[{"output":"all"}]');
++------------+----------------------------------------------------------------------------------------------------+
+| ascii_byte | TOKENIZE(CONVERT(X'416c706861104245544120313233207a5a' USING utf8mb4),'beng','[{"output":"all"}]') |
++------------+----------------------------------------------------------------------------------------------------+
+|         16 | {"tokens": [{"123": 1}, {"alpha": 1}, {"beta": 1}], "doc_len": 3}                                  |
++------------+----------------------------------------------------------------------------------------------------+
+SELECT 17 AS ascii_byte, TOKENIZE(CONVERT(X'416c706861114245544120313233207a5a' USING utf8mb4),'beng','[{"output":"all"}]');
++------------+----------------------------------------------------------------------------------------------------+
+| ascii_byte | TOKENIZE(CONVERT(X'416c706861114245544120313233207a5a' USING utf8mb4),'beng','[{"output":"all"}]') |
++------------+----------------------------------------------------------------------------------------------------+
+|         17 | {"tokens": [{"123": 1}, {"alpha": 1}, {"beta": 1}], "doc_len": 3}                                  |
++------------+----------------------------------------------------------------------------------------------------+
+SELECT 18 AS ascii_byte, TOKENIZE(CONVERT(X'416c706861124245544120313233207a5a' USING utf8mb4),'beng','[{"output":"all"}]');
++------------+----------------------------------------------------------------------------------------------------+
+| ascii_byte | TOKENIZE(CONVERT(X'416c706861124245544120313233207a5a' USING utf8mb4),'beng','[{"output":"all"}]') |
++------------+----------------------------------------------------------------------------------------------------+
+|         18 | {"tokens": [{"123": 1}, {"alpha": 1}, {"beta": 1}], "doc_len": 3}                                  |
++------------+----------------------------------------------------------------------------------------------------+
+SELECT 19 AS ascii_byte, TOKENIZE(CONVERT(X'416c706861134245544120313233207a5a' USING utf8mb4),'beng','[{"output":"all"}]');
++------------+----------------------------------------------------------------------------------------------------+
+| ascii_byte | TOKENIZE(CONVERT(X'416c706861134245544120313233207a5a' USING utf8mb4),'beng','[{"output":"all"}]') |
++------------+----------------------------------------------------------------------------------------------------+
+|         19 | {"tokens": [{"123": 1}, {"alpha": 1}, {"beta": 1}], "doc_len": 3}                                  |
++------------+----------------------------------------------------------------------------------------------------+
+SELECT 20 AS ascii_byte, TOKENIZE(CONVERT(X'416c706861144245544120313233207a5a' USING utf8mb4),'beng','[{"output":"all"}]');
++------------+----------------------------------------------------------------------------------------------------+
+| ascii_byte | TOKENIZE(CONVERT(X'416c706861144245544120313233207a5a' USING utf8mb4),'beng','[{"output":"all"}]') |
++------------+----------------------------------------------------------------------------------------------------+
+|         20 | {"tokens": [{"123": 1}, {"alpha": 1}, {"beta": 1}], "doc_len": 3}                                  |
++------------+----------------------------------------------------------------------------------------------------+
+SELECT 21 AS ascii_byte, TOKENIZE(CONVERT(X'416c706861154245544120313233207a5a' USING utf8mb4),'beng','[{"output":"all"}]');
++------------+----------------------------------------------------------------------------------------------------+
+| ascii_byte | TOKENIZE(CONVERT(X'416c706861154245544120313233207a5a' USING utf8mb4),'beng','[{"output":"all"}]') |
++------------+----------------------------------------------------------------------------------------------------+
+|         21 | {"tokens": [{"123": 1}, {"alpha": 1}, {"beta": 1}], "doc_len": 3}                                  |
++------------+----------------------------------------------------------------------------------------------------+
+SELECT 22 AS ascii_byte, TOKENIZE(CONVERT(X'416c706861164245544120313233207a5a' USING utf8mb4),'beng','[{"output":"all"}]');
++------------+----------------------------------------------------------------------------------------------------+
+| ascii_byte | TOKENIZE(CONVERT(X'416c706861164245544120313233207a5a' USING utf8mb4),'beng','[{"output":"all"}]') |
++------------+----------------------------------------------------------------------------------------------------+
+|         22 | {"tokens": [{"123": 1}, {"alpha": 1}, {"beta": 1}], "doc_len": 3}                                  |
++------------+----------------------------------------------------------------------------------------------------+
+SELECT 23 AS ascii_byte, TOKENIZE(CONVERT(X'416c706861174245544120313233207a5a' USING utf8mb4),'beng','[{"output":"all"}]');
++------------+----------------------------------------------------------------------------------------------------+
+| ascii_byte | TOKENIZE(CONVERT(X'416c706861174245544120313233207a5a' USING utf8mb4),'beng','[{"output":"all"}]') |
++------------+----------------------------------------------------------------------------------------------------+
+|         23 | {"tokens": [{"123": 1}, {"alpha": 1}, {"beta": 1}], "doc_len": 3}                                  |
++------------+----------------------------------------------------------------------------------------------------+
+SELECT 24 AS ascii_byte, TOKENIZE(CONVERT(X'416c706861184245544120313233207a5a' USING utf8mb4),'beng','[{"output":"all"}]');
++------------+----------------------------------------------------------------------------------------------------+
+| ascii_byte | TOKENIZE(CONVERT(X'416c706861184245544120313233207a5a' USING utf8mb4),'beng','[{"output":"all"}]') |
++------------+----------------------------------------------------------------------------------------------------+
+|         24 | {"tokens": [{"123": 1}, {"alpha": 1}, {"beta": 1}], "doc_len": 3}                                  |
++------------+----------------------------------------------------------------------------------------------------+
+SELECT 25 AS ascii_byte, TOKENIZE(CONVERT(X'416c706861194245544120313233207a5a' USING utf8mb4),'beng','[{"output":"all"}]');
++------------+----------------------------------------------------------------------------------------------------+
+| ascii_byte | TOKENIZE(CONVERT(X'416c706861194245544120313233207a5a' USING utf8mb4),'beng','[{"output":"all"}]') |
++------------+----------------------------------------------------------------------------------------------------+
+|         25 | {"tokens": [{"123": 1}, {"alpha": 1}, {"beta": 1}], "doc_len": 3}                                  |
++------------+----------------------------------------------------------------------------------------------------+
+SELECT 26 AS ascii_byte, TOKENIZE(CONVERT(X'416c7068611a4245544120313233207a5a' USING utf8mb4),'beng','[{"output":"all"}]');
++------------+----------------------------------------------------------------------------------------------------+
+| ascii_byte | TOKENIZE(CONVERT(X'416c7068611a4245544120313233207a5a' USING utf8mb4),'beng','[{"output":"all"}]') |
++------------+----------------------------------------------------------------------------------------------------+
+|         26 | {"tokens": [{"123": 1}, {"alpha": 1}, {"beta": 1}], "doc_len": 3}                                  |
++------------+----------------------------------------------------------------------------------------------------+
+SELECT 27 AS ascii_byte, TOKENIZE(CONVERT(X'416c7068611b4245544120313233207a5a' USING utf8mb4),'beng','[{"output":"all"}]');
++------------+----------------------------------------------------------------------------------------------------+
+| ascii_byte | TOKENIZE(CONVERT(X'416c7068611b4245544120313233207a5a' USING utf8mb4),'beng','[{"output":"all"}]') |
++------------+----------------------------------------------------------------------------------------------------+
+|         27 | {"tokens": [{"123": 1}, {"alpha": 1}, {"beta": 1}], "doc_len": 3}                                  |
++------------+----------------------------------------------------------------------------------------------------+
+SELECT 28 AS ascii_byte, TOKENIZE(CONVERT(X'416c7068611c4245544120313233207a5a' USING utf8mb4),'beng','[{"output":"all"}]');
++------------+----------------------------------------------------------------------------------------------------+
+| ascii_byte | TOKENIZE(CONVERT(X'416c7068611c4245544120313233207a5a' USING utf8mb4),'beng','[{"output":"all"}]') |
++------------+----------------------------------------------------------------------------------------------------+
+|         28 | {"tokens": [{"123": 1}, {"alpha": 1}, {"beta": 1}], "doc_len": 3}                                  |
++------------+----------------------------------------------------------------------------------------------------+
+SELECT 29 AS ascii_byte, TOKENIZE(CONVERT(X'416c7068611d4245544120313233207a5a' USING utf8mb4),'beng','[{"output":"all"}]');
++------------+----------------------------------------------------------------------------------------------------+
+| ascii_byte | TOKENIZE(CONVERT(X'416c7068611d4245544120313233207a5a' USING utf8mb4),'beng','[{"output":"all"}]') |
++------------+----------------------------------------------------------------------------------------------------+
+|         29 | {"tokens": [{"123": 1}, {"alpha": 1}, {"beta": 1}], "doc_len": 3}                                  |
++------------+----------------------------------------------------------------------------------------------------+
+SELECT 30 AS ascii_byte, TOKENIZE(CONVERT(X'416c7068611e4245544120313233207a5a' USING utf8mb4),'beng','[{"output":"all"}]');
++------------+----------------------------------------------------------------------------------------------------+
+| ascii_byte | TOKENIZE(CONVERT(X'416c7068611e4245544120313233207a5a' USING utf8mb4),'beng','[{"output":"all"}]') |
++------------+----------------------------------------------------------------------------------------------------+
+|         30 | {"tokens": [{"123": 1}, {"alpha": 1}, {"beta": 1}], "doc_len": 3}                                  |
++------------+----------------------------------------------------------------------------------------------------+
+SELECT 31 AS ascii_byte, TOKENIZE(CONVERT(X'416c7068611f4245544120313233207a5a' USING utf8mb4),'beng','[{"output":"all"}]');
++------------+----------------------------------------------------------------------------------------------------+
+| ascii_byte | TOKENIZE(CONVERT(X'416c7068611f4245544120313233207a5a' USING utf8mb4),'beng','[{"output":"all"}]') |
++------------+----------------------------------------------------------------------------------------------------+
+|         31 | {"tokens": [{"123": 1}, {"alpha": 1}, {"beta": 1}], "doc_len": 3}                                  |
++------------+----------------------------------------------------------------------------------------------------+
+SELECT 32 AS ascii_byte, TOKENIZE(CONVERT(X'416c706861204245544120313233207a5a' USING utf8mb4),'beng','[{"output":"all"}]');
++------------+----------------------------------------------------------------------------------------------------+
+| ascii_byte | TOKENIZE(CONVERT(X'416c706861204245544120313233207a5a' USING utf8mb4),'beng','[{"output":"all"}]') |
++------------+----------------------------------------------------------------------------------------------------+
+|         32 | {"tokens": [{"123": 1}, {"alpha": 1}, {"beta": 1}], "doc_len": 3}                                  |
++------------+----------------------------------------------------------------------------------------------------+
+SELECT 33 AS ascii_byte, TOKENIZE(CONVERT(X'416c706861214245544120313233207a5a' USING utf8mb4),'beng','[{"output":"all"}]');
++------------+----------------------------------------------------------------------------------------------------+
+| ascii_byte | TOKENIZE(CONVERT(X'416c706861214245544120313233207a5a' USING utf8mb4),'beng','[{"output":"all"}]') |
++------------+----------------------------------------------------------------------------------------------------+
+|         33 | {"tokens": [{"123": 1}, {"alpha": 1}, {"beta": 1}], "doc_len": 3}                                  |
++------------+----------------------------------------------------------------------------------------------------+
+SELECT 34 AS ascii_byte, TOKENIZE(CONVERT(X'416c706861224245544120313233207a5a' USING utf8mb4),'beng','[{"output":"all"}]');
++------------+----------------------------------------------------------------------------------------------------+
+| ascii_byte | TOKENIZE(CONVERT(X'416c706861224245544120313233207a5a' USING utf8mb4),'beng','[{"output":"all"}]') |
++------------+----------------------------------------------------------------------------------------------------+
+|         34 | {"tokens": [{"123": 1}, {"alpha": 1}, {"beta": 1}], "doc_len": 3}                                  |
++------------+----------------------------------------------------------------------------------------------------+
+SELECT 35 AS ascii_byte, TOKENIZE(CONVERT(X'416c706861234245544120313233207a5a' USING utf8mb4),'beng','[{"output":"all"}]');
++------------+----------------------------------------------------------------------------------------------------+
+| ascii_byte | TOKENIZE(CONVERT(X'416c706861234245544120313233207a5a' USING utf8mb4),'beng','[{"output":"all"}]') |
++------------+----------------------------------------------------------------------------------------------------+
+|         35 | {"tokens": [{"123": 1}, {"alpha": 1}, {"beta": 1}], "doc_len": 3}                                  |
++------------+----------------------------------------------------------------------------------------------------+
+SELECT 36 AS ascii_byte, TOKENIZE(CONVERT(X'416c706861244245544120313233207a5a' USING utf8mb4),'beng','[{"output":"all"}]');
++------------+----------------------------------------------------------------------------------------------------+
+| ascii_byte | TOKENIZE(CONVERT(X'416c706861244245544120313233207a5a' USING utf8mb4),'beng','[{"output":"all"}]') |
++------------+----------------------------------------------------------------------------------------------------+
+|         36 | {"tokens": [{"123": 1}, {"alpha": 1}, {"beta": 1}], "doc_len": 3}                                  |
++------------+----------------------------------------------------------------------------------------------------+
+SELECT 37 AS ascii_byte, TOKENIZE(CONVERT(X'416c706861254245544120313233207a5a' USING utf8mb4),'beng','[{"output":"all"}]');
++------------+----------------------------------------------------------------------------------------------------+
+| ascii_byte | TOKENIZE(CONVERT(X'416c706861254245544120313233207a5a' USING utf8mb4),'beng','[{"output":"all"}]') |
++------------+----------------------------------------------------------------------------------------------------+
+|         37 | {"tokens": [{"123": 1}, {"alpha": 1}, {"beta": 1}], "doc_len": 3}                                  |
++------------+----------------------------------------------------------------------------------------------------+
+SELECT 38 AS ascii_byte, TOKENIZE(CONVERT(X'416c706861264245544120313233207a5a' USING utf8mb4),'beng','[{"output":"all"}]');
++------------+----------------------------------------------------------------------------------------------------+
+| ascii_byte | TOKENIZE(CONVERT(X'416c706861264245544120313233207a5a' USING utf8mb4),'beng','[{"output":"all"}]') |
++------------+----------------------------------------------------------------------------------------------------+
+|         38 | {"tokens": [{"123": 1}, {"alpha": 1}, {"beta": 1}], "doc_len": 3}                                  |
++------------+----------------------------------------------------------------------------------------------------+
+SELECT 39 AS ascii_byte, TOKENIZE(CONVERT(X'416c706861274245544120313233207a5a' USING utf8mb4),'beng','[{"output":"all"}]');
++------------+----------------------------------------------------------------------------------------------------+
+| ascii_byte | TOKENIZE(CONVERT(X'416c706861274245544120313233207a5a' USING utf8mb4),'beng','[{"output":"all"}]') |
++------------+----------------------------------------------------------------------------------------------------+
+|         39 | {"tokens": [{"123": 1}, {"alpha": 1}, {"beta": 1}], "doc_len": 3}                                  |
++------------+----------------------------------------------------------------------------------------------------+
+SELECT 40 AS ascii_byte, TOKENIZE(CONVERT(X'416c706861284245544120313233207a5a' USING utf8mb4),'beng','[{"output":"all"}]');
++------------+----------------------------------------------------------------------------------------------------+
+| ascii_byte | TOKENIZE(CONVERT(X'416c706861284245544120313233207a5a' USING utf8mb4),'beng','[{"output":"all"}]') |
++------------+----------------------------------------------------------------------------------------------------+
+|         40 | {"tokens": [{"123": 1}, {"alpha": 1}, {"beta": 1}], "doc_len": 3}                                  |
++------------+----------------------------------------------------------------------------------------------------+
+SELECT 41 AS ascii_byte, TOKENIZE(CONVERT(X'416c706861294245544120313233207a5a' USING utf8mb4),'beng','[{"output":"all"}]');
++------------+----------------------------------------------------------------------------------------------------+
+| ascii_byte | TOKENIZE(CONVERT(X'416c706861294245544120313233207a5a' USING utf8mb4),'beng','[{"output":"all"}]') |
++------------+----------------------------------------------------------------------------------------------------+
+|         41 | {"tokens": [{"123": 1}, {"alpha": 1}, {"beta": 1}], "doc_len": 3}                                  |
++------------+----------------------------------------------------------------------------------------------------+
+SELECT 42 AS ascii_byte, TOKENIZE(CONVERT(X'416c7068612a4245544120313233207a5a' USING utf8mb4),'beng','[{"output":"all"}]');
++------------+----------------------------------------------------------------------------------------------------+
+| ascii_byte | TOKENIZE(CONVERT(X'416c7068612a4245544120313233207a5a' USING utf8mb4),'beng','[{"output":"all"}]') |
++------------+----------------------------------------------------------------------------------------------------+
+|         42 | {"tokens": [{"123": 1}, {"alpha": 1}, {"beta": 1}], "doc_len": 3}                                  |
++------------+----------------------------------------------------------------------------------------------------+
+SELECT 43 AS ascii_byte, TOKENIZE(CONVERT(X'416c7068612b4245544120313233207a5a' USING utf8mb4),'beng','[{"output":"all"}]');
++------------+----------------------------------------------------------------------------------------------------+
+| ascii_byte | TOKENIZE(CONVERT(X'416c7068612b4245544120313233207a5a' USING utf8mb4),'beng','[{"output":"all"}]') |
++------------+----------------------------------------------------------------------------------------------------+
+|         43 | {"tokens": [{"123": 1}, {"alpha": 1}, {"beta": 1}], "doc_len": 3}                                  |
++------------+----------------------------------------------------------------------------------------------------+
+SELECT 44 AS ascii_byte, TOKENIZE(CONVERT(X'416c7068612c4245544120313233207a5a' USING utf8mb4),'beng','[{"output":"all"}]');
++------------+----------------------------------------------------------------------------------------------------+
+| ascii_byte | TOKENIZE(CONVERT(X'416c7068612c4245544120313233207a5a' USING utf8mb4),'beng','[{"output":"all"}]') |
++------------+----------------------------------------------------------------------------------------------------+
+|         44 | {"tokens": [{"123": 1}, {"alpha": 1}, {"beta": 1}], "doc_len": 3}                                  |
++------------+----------------------------------------------------------------------------------------------------+
+SELECT 45 AS ascii_byte, TOKENIZE(CONVERT(X'416c7068612d4245544120313233207a5a' USING utf8mb4),'beng','[{"output":"all"}]');
++------------+----------------------------------------------------------------------------------------------------+
+| ascii_byte | TOKENIZE(CONVERT(X'416c7068612d4245544120313233207a5a' USING utf8mb4),'beng','[{"output":"all"}]') |
++------------+----------------------------------------------------------------------------------------------------+
+|         45 | {"tokens": [{"123": 1}, {"alpha": 1}, {"beta": 1}], "doc_len": 3}                                  |
++------------+----------------------------------------------------------------------------------------------------+
+SELECT 46 AS ascii_byte, TOKENIZE(CONVERT(X'416c7068612e4245544120313233207a5a' USING utf8mb4),'beng','[{"output":"all"}]');
++------------+----------------------------------------------------------------------------------------------------+
+| ascii_byte | TOKENIZE(CONVERT(X'416c7068612e4245544120313233207a5a' USING utf8mb4),'beng','[{"output":"all"}]') |
++------------+----------------------------------------------------------------------------------------------------+
+|         46 | {"tokens": [{"123": 1}, {"alpha": 1}, {"beta": 1}], "doc_len": 3}                                  |
++------------+----------------------------------------------------------------------------------------------------+
+SELECT 47 AS ascii_byte, TOKENIZE(CONVERT(X'416c7068612f4245544120313233207a5a' USING utf8mb4),'beng','[{"output":"all"}]');
++------------+----------------------------------------------------------------------------------------------------+
+| ascii_byte | TOKENIZE(CONVERT(X'416c7068612f4245544120313233207a5a' USING utf8mb4),'beng','[{"output":"all"}]') |
++------------+----------------------------------------------------------------------------------------------------+
+|         47 | {"tokens": [{"123": 1}, {"alpha": 1}, {"beta": 1}], "doc_len": 3}                                  |
++------------+----------------------------------------------------------------------------------------------------+
+SELECT 48 AS ascii_byte, TOKENIZE(CONVERT(X'416c706861304245544120313233207a5a' USING utf8mb4),'beng','[{"output":"all"}]');
++------------+----------------------------------------------------------------------------------------------------+
+| ascii_byte | TOKENIZE(CONVERT(X'416c706861304245544120313233207a5a' USING utf8mb4),'beng','[{"output":"all"}]') |
++------------+----------------------------------------------------------------------------------------------------+
+|         48 | {"tokens": [{"123": 1}, {"alpha0beta": 1}], "doc_len": 2}                                          |
++------------+----------------------------------------------------------------------------------------------------+
+SELECT 49 AS ascii_byte, TOKENIZE(CONVERT(X'416c706861314245544120313233207a5a' USING utf8mb4),'beng','[{"output":"all"}]');
++------------+----------------------------------------------------------------------------------------------------+
+| ascii_byte | TOKENIZE(CONVERT(X'416c706861314245544120313233207a5a' USING utf8mb4),'beng','[{"output":"all"}]') |
++------------+----------------------------------------------------------------------------------------------------+
+|         49 | {"tokens": [{"123": 1}, {"alpha1beta": 1}], "doc_len": 2}                                          |
++------------+----------------------------------------------------------------------------------------------------+
+SELECT 50 AS ascii_byte, TOKENIZE(CONVERT(X'416c706861324245544120313233207a5a' USING utf8mb4),'beng','[{"output":"all"}]');
++------------+----------------------------------------------------------------------------------------------------+
+| ascii_byte | TOKENIZE(CONVERT(X'416c706861324245544120313233207a5a' USING utf8mb4),'beng','[{"output":"all"}]') |
++------------+----------------------------------------------------------------------------------------------------+
+|         50 | {"tokens": [{"123": 1}, {"alpha2beta": 1}], "doc_len": 2}                                          |
++------------+----------------------------------------------------------------------------------------------------+
+SELECT 51 AS ascii_byte, TOKENIZE(CONVERT(X'416c706861334245544120313233207a5a' USING utf8mb4),'beng','[{"output":"all"}]');
++------------+----------------------------------------------------------------------------------------------------+
+| ascii_byte | TOKENIZE(CONVERT(X'416c706861334245544120313233207a5a' USING utf8mb4),'beng','[{"output":"all"}]') |
++------------+----------------------------------------------------------------------------------------------------+
+|         51 | {"tokens": [{"123": 1}, {"alpha3beta": 1}], "doc_len": 2}                                          |
++------------+----------------------------------------------------------------------------------------------------+
+SELECT 52 AS ascii_byte, TOKENIZE(CONVERT(X'416c706861344245544120313233207a5a' USING utf8mb4),'beng','[{"output":"all"}]');
++------------+----------------------------------------------------------------------------------------------------+
+| ascii_byte | TOKENIZE(CONVERT(X'416c706861344245544120313233207a5a' USING utf8mb4),'beng','[{"output":"all"}]') |
++------------+----------------------------------------------------------------------------------------------------+
+|         52 | {"tokens": [{"123": 1}, {"alpha4beta": 1}], "doc_len": 2}                                          |
++------------+----------------------------------------------------------------------------------------------------+
+SELECT 53 AS ascii_byte, TOKENIZE(CONVERT(X'416c706861354245544120313233207a5a' USING utf8mb4),'beng','[{"output":"all"}]');
++------------+----------------------------------------------------------------------------------------------------+
+| ascii_byte | TOKENIZE(CONVERT(X'416c706861354245544120313233207a5a' USING utf8mb4),'beng','[{"output":"all"}]') |
++------------+----------------------------------------------------------------------------------------------------+
+|         53 | {"tokens": [{"123": 1}, {"alpha5beta": 1}], "doc_len": 2}                                          |
++------------+----------------------------------------------------------------------------------------------------+
+SELECT 54 AS ascii_byte, TOKENIZE(CONVERT(X'416c706861364245544120313233207a5a' USING utf8mb4),'beng','[{"output":"all"}]');
++------------+----------------------------------------------------------------------------------------------------+
+| ascii_byte | TOKENIZE(CONVERT(X'416c706861364245544120313233207a5a' USING utf8mb4),'beng','[{"output":"all"}]') |
++------------+----------------------------------------------------------------------------------------------------+
+|         54 | {"tokens": [{"123": 1}, {"alpha6beta": 1}], "doc_len": 2}                                          |
++------------+----------------------------------------------------------------------------------------------------+
+SELECT 55 AS ascii_byte, TOKENIZE(CONVERT(X'416c706861374245544120313233207a5a' USING utf8mb4),'beng','[{"output":"all"}]');
++------------+----------------------------------------------------------------------------------------------------+
+| ascii_byte | TOKENIZE(CONVERT(X'416c706861374245544120313233207a5a' USING utf8mb4),'beng','[{"output":"all"}]') |
++------------+----------------------------------------------------------------------------------------------------+
+|         55 | {"tokens": [{"123": 1}, {"alpha7beta": 1}], "doc_len": 2}                                          |
++------------+----------------------------------------------------------------------------------------------------+
+SELECT 56 AS ascii_byte, TOKENIZE(CONVERT(X'416c706861384245544120313233207a5a' USING utf8mb4),'beng','[{"output":"all"}]');
++------------+----------------------------------------------------------------------------------------------------+
+| ascii_byte | TOKENIZE(CONVERT(X'416c706861384245544120313233207a5a' USING utf8mb4),'beng','[{"output":"all"}]') |
++------------+----------------------------------------------------------------------------------------------------+
+|         56 | {"tokens": [{"123": 1}, {"alpha8beta": 1}], "doc_len": 2}                                          |
++------------+----------------------------------------------------------------------------------------------------+
+SELECT 57 AS ascii_byte, TOKENIZE(CONVERT(X'416c706861394245544120313233207a5a' USING utf8mb4),'beng','[{"output":"all"}]');
++------------+----------------------------------------------------------------------------------------------------+
+| ascii_byte | TOKENIZE(CONVERT(X'416c706861394245544120313233207a5a' USING utf8mb4),'beng','[{"output":"all"}]') |
++------------+----------------------------------------------------------------------------------------------------+
+|         57 | {"tokens": [{"123": 1}, {"alpha9beta": 1}], "doc_len": 2}                                          |
++------------+----------------------------------------------------------------------------------------------------+
+SELECT 58 AS ascii_byte, TOKENIZE(CONVERT(X'416c7068613a4245544120313233207a5a' USING utf8mb4),'beng','[{"output":"all"}]');
++------------+----------------------------------------------------------------------------------------------------+
+| ascii_byte | TOKENIZE(CONVERT(X'416c7068613a4245544120313233207a5a' USING utf8mb4),'beng','[{"output":"all"}]') |
++------------+----------------------------------------------------------------------------------------------------+
+|         58 | {"tokens": [{"123": 1}, {"alpha": 1}, {"beta": 1}], "doc_len": 3}                                  |
++------------+----------------------------------------------------------------------------------------------------+
+SELECT 59 AS ascii_byte, TOKENIZE(CONVERT(X'416c7068613b4245544120313233207a5a' USING utf8mb4),'beng','[{"output":"all"}]');
++------------+----------------------------------------------------------------------------------------------------+
+| ascii_byte | TOKENIZE(CONVERT(X'416c7068613b4245544120313233207a5a' USING utf8mb4),'beng','[{"output":"all"}]') |
++------------+----------------------------------------------------------------------------------------------------+
+|         59 | {"tokens": [{"123": 1}, {"alpha": 1}, {"beta": 1}], "doc_len": 3}                                  |
++------------+----------------------------------------------------------------------------------------------------+
+SELECT 60 AS ascii_byte, TOKENIZE(CONVERT(X'416c7068613c4245544120313233207a5a' USING utf8mb4),'beng','[{"output":"all"}]');
++------------+----------------------------------------------------------------------------------------------------+
+| ascii_byte | TOKENIZE(CONVERT(X'416c7068613c4245544120313233207a5a' USING utf8mb4),'beng','[{"output":"all"}]') |
++------------+----------------------------------------------------------------------------------------------------+
+|         60 | {"tokens": [{"123": 1}, {"alpha": 1}, {"beta": 1}], "doc_len": 3}                                  |
++------------+----------------------------------------------------------------------------------------------------+
+SELECT 61 AS ascii_byte, TOKENIZE(CONVERT(X'416c7068613d4245544120313233207a5a' USING utf8mb4),'beng','[{"output":"all"}]');
++------------+----------------------------------------------------------------------------------------------------+
+| ascii_byte | TOKENIZE(CONVERT(X'416c7068613d4245544120313233207a5a' USING utf8mb4),'beng','[{"output":"all"}]') |
++------------+----------------------------------------------------------------------------------------------------+
+|         61 | {"tokens": [{"123": 1}, {"alpha": 1}, {"beta": 1}], "doc_len": 3}                                  |
++------------+----------------------------------------------------------------------------------------------------+
+SELECT 62 AS ascii_byte, TOKENIZE(CONVERT(X'416c7068613e4245544120313233207a5a' USING utf8mb4),'beng','[{"output":"all"}]');
++------------+----------------------------------------------------------------------------------------------------+
+| ascii_byte | TOKENIZE(CONVERT(X'416c7068613e4245544120313233207a5a' USING utf8mb4),'beng','[{"output":"all"}]') |
++------------+----------------------------------------------------------------------------------------------------+
+|         62 | {"tokens": [{"123": 1}, {"alpha": 1}, {"beta": 1}], "doc_len": 3}                                  |
++------------+----------------------------------------------------------------------------------------------------+
+SELECT 63 AS ascii_byte, TOKENIZE(CONVERT(X'416c7068613f4245544120313233207a5a' USING utf8mb4),'beng','[{"output":"all"}]');
++------------+----------------------------------------------------------------------------------------------------+
+| ascii_byte | TOKENIZE(CONVERT(X'416c7068613f4245544120313233207a5a' USING utf8mb4),'beng','[{"output":"all"}]') |
++------------+----------------------------------------------------------------------------------------------------+
+|         63 | {"tokens": [{"123": 1}, {"alpha": 1}, {"beta": 1}], "doc_len": 3}                                  |
++------------+----------------------------------------------------------------------------------------------------+
+SELECT 64 AS ascii_byte, TOKENIZE(CONVERT(X'416c706861404245544120313233207a5a' USING utf8mb4),'beng','[{"output":"all"}]');
++------------+----------------------------------------------------------------------------------------------------+
+| ascii_byte | TOKENIZE(CONVERT(X'416c706861404245544120313233207a5a' USING utf8mb4),'beng','[{"output":"all"}]') |
++------------+----------------------------------------------------------------------------------------------------+
+|         64 | {"tokens": [{"123": 1}, {"alpha": 1}, {"beta": 1}], "doc_len": 3}                                  |
++------------+----------------------------------------------------------------------------------------------------+
+SELECT 65 AS ascii_byte, TOKENIZE(CONVERT(X'416c706861414245544120313233207a5a' USING utf8mb4),'beng','[{"output":"all"}]');
++------------+----------------------------------------------------------------------------------------------------+
+| ascii_byte | TOKENIZE(CONVERT(X'416c706861414245544120313233207a5a' USING utf8mb4),'beng','[{"output":"all"}]') |
++------------+----------------------------------------------------------------------------------------------------+
+|         65 | {"tokens": [{"123": 1}, {"alphaabeta": 1}], "doc_len": 2}                                          |
++------------+----------------------------------------------------------------------------------------------------+
+SELECT 66 AS ascii_byte, TOKENIZE(CONVERT(X'416c706861424245544120313233207a5a' USING utf8mb4),'beng','[{"output":"all"}]');
++------------+----------------------------------------------------------------------------------------------------+
+| ascii_byte | TOKENIZE(CONVERT(X'416c706861424245544120313233207a5a' USING utf8mb4),'beng','[{"output":"all"}]') |
++------------+----------------------------------------------------------------------------------------------------+
+|         66 | {"tokens": [{"123": 1}, {"alphabbeta": 1}], "doc_len": 2}                                          |
++------------+----------------------------------------------------------------------------------------------------+
+SELECT 67 AS ascii_byte, TOKENIZE(CONVERT(X'416c706861434245544120313233207a5a' USING utf8mb4),'beng','[{"output":"all"}]');
++------------+----------------------------------------------------------------------------------------------------+
+| ascii_byte | TOKENIZE(CONVERT(X'416c706861434245544120313233207a5a' USING utf8mb4),'beng','[{"output":"all"}]') |
++------------+----------------------------------------------------------------------------------------------------+
+|         67 | {"tokens": [{"alphacbeta": 1}, {"123": 1}], "doc_len": 2}                                          |
++------------+----------------------------------------------------------------------------------------------------+
+SELECT 68 AS ascii_byte, TOKENIZE(CONVERT(X'416c706861444245544120313233207a5a' USING utf8mb4),'beng','[{"output":"all"}]');
++------------+----------------------------------------------------------------------------------------------------+
+| ascii_byte | TOKENIZE(CONVERT(X'416c706861444245544120313233207a5a' USING utf8mb4),'beng','[{"output":"all"}]') |
++------------+----------------------------------------------------------------------------------------------------+
+|         68 | {"tokens": [{"123": 1}, {"alphadbeta": 1}], "doc_len": 2}                                          |
++------------+----------------------------------------------------------------------------------------------------+
+SELECT 69 AS ascii_byte, TOKENIZE(CONVERT(X'416c706861454245544120313233207a5a' USING utf8mb4),'beng','[{"output":"all"}]');
++------------+----------------------------------------------------------------------------------------------------+
+| ascii_byte | TOKENIZE(CONVERT(X'416c706861454245544120313233207a5a' USING utf8mb4),'beng','[{"output":"all"}]') |
++------------+----------------------------------------------------------------------------------------------------+
+|         69 | {"tokens": [{"123": 1}, {"alphaebeta": 1}], "doc_len": 2}                                          |
++------------+----------------------------------------------------------------------------------------------------+
+SELECT 70 AS ascii_byte, TOKENIZE(CONVERT(X'416c706861464245544120313233207a5a' USING utf8mb4),'beng','[{"output":"all"}]');
++------------+----------------------------------------------------------------------------------------------------+
+| ascii_byte | TOKENIZE(CONVERT(X'416c706861464245544120313233207a5a' USING utf8mb4),'beng','[{"output":"all"}]') |
++------------+----------------------------------------------------------------------------------------------------+
+|         70 | {"tokens": [{"123": 1}, {"alphafbeta": 1}], "doc_len": 2}                                          |
++------------+----------------------------------------------------------------------------------------------------+
+SELECT 71 AS ascii_byte, TOKENIZE(CONVERT(X'416c706861474245544120313233207a5a' USING utf8mb4),'beng','[{"output":"all"}]');
++------------+----------------------------------------------------------------------------------------------------+
+| ascii_byte | TOKENIZE(CONVERT(X'416c706861474245544120313233207a5a' USING utf8mb4),'beng','[{"output":"all"}]') |
++------------+----------------------------------------------------------------------------------------------------+
+|         71 | {"tokens": [{"123": 1}, {"alphagbeta": 1}], "doc_len": 2}                                          |
++------------+----------------------------------------------------------------------------------------------------+
+SELECT 72 AS ascii_byte, TOKENIZE(CONVERT(X'416c706861484245544120313233207a5a' USING utf8mb4),'beng','[{"output":"all"}]');
++------------+----------------------------------------------------------------------------------------------------+
+| ascii_byte | TOKENIZE(CONVERT(X'416c706861484245544120313233207a5a' USING utf8mb4),'beng','[{"output":"all"}]') |
++------------+----------------------------------------------------------------------------------------------------+
+|         72 | {"tokens": [{"123": 1}, {"alphahbeta": 1}], "doc_len": 2}                                          |
++------------+----------------------------------------------------------------------------------------------------+
+SELECT 73 AS ascii_byte, TOKENIZE(CONVERT(X'416c706861494245544120313233207a5a' USING utf8mb4),'beng','[{"output":"all"}]');
++------------+----------------------------------------------------------------------------------------------------+
+| ascii_byte | TOKENIZE(CONVERT(X'416c706861494245544120313233207a5a' USING utf8mb4),'beng','[{"output":"all"}]') |
++------------+----------------------------------------------------------------------------------------------------+
+|         73 | {"tokens": [{"123": 1}, {"alphaibeta": 1}], "doc_len": 2}                                          |
++------------+----------------------------------------------------------------------------------------------------+
+SELECT 74 AS ascii_byte, TOKENIZE(CONVERT(X'416c7068614a4245544120313233207a5a' USING utf8mb4),'beng','[{"output":"all"}]');
++------------+----------------------------------------------------------------------------------------------------+
+| ascii_byte | TOKENIZE(CONVERT(X'416c7068614a4245544120313233207a5a' USING utf8mb4),'beng','[{"output":"all"}]') |
++------------+----------------------------------------------------------------------------------------------------+
+|         74 | {"tokens": [{"123": 1}, {"alphajbeta": 1}], "doc_len": 2}                                          |
++------------+----------------------------------------------------------------------------------------------------+
+SELECT 75 AS ascii_byte, TOKENIZE(CONVERT(X'416c7068614b4245544120313233207a5a' USING utf8mb4),'beng','[{"output":"all"}]');
++------------+----------------------------------------------------------------------------------------------------+
+| ascii_byte | TOKENIZE(CONVERT(X'416c7068614b4245544120313233207a5a' USING utf8mb4),'beng','[{"output":"all"}]') |
++------------+----------------------------------------------------------------------------------------------------+
+|         75 | {"tokens": [{"123": 1}, {"alphakbeta": 1}], "doc_len": 2}                                          |
++------------+----------------------------------------------------------------------------------------------------+
+SELECT 76 AS ascii_byte, TOKENIZE(CONVERT(X'416c7068614c4245544120313233207a5a' USING utf8mb4),'beng','[{"output":"all"}]');
++------------+----------------------------------------------------------------------------------------------------+
+| ascii_byte | TOKENIZE(CONVERT(X'416c7068614c4245544120313233207a5a' USING utf8mb4),'beng','[{"output":"all"}]') |
++------------+----------------------------------------------------------------------------------------------------+
+|         76 | {"tokens": [{"alphalbeta": 1}, {"123": 1}], "doc_len": 2}                                          |
++------------+----------------------------------------------------------------------------------------------------+
+SELECT 77 AS ascii_byte, TOKENIZE(CONVERT(X'416c7068614d4245544120313233207a5a' USING utf8mb4),'beng','[{"output":"all"}]');
++------------+----------------------------------------------------------------------------------------------------+
+| ascii_byte | TOKENIZE(CONVERT(X'416c7068614d4245544120313233207a5a' USING utf8mb4),'beng','[{"output":"all"}]') |
++------------+----------------------------------------------------------------------------------------------------+
+|         77 | {"tokens": [{"alphambeta": 1}, {"123": 1}], "doc_len": 2}                                          |
++------------+----------------------------------------------------------------------------------------------------+
+SELECT 78 AS ascii_byte, TOKENIZE(CONVERT(X'416c7068614e4245544120313233207a5a' USING utf8mb4),'beng','[{"output":"all"}]');
++------------+----------------------------------------------------------------------------------------------------+
+| ascii_byte | TOKENIZE(CONVERT(X'416c7068614e4245544120313233207a5a' USING utf8mb4),'beng','[{"output":"all"}]') |
++------------+----------------------------------------------------------------------------------------------------+
+|         78 | {"tokens": [{"123": 1}, {"alphanbeta": 1}], "doc_len": 2}                                          |
++------------+----------------------------------------------------------------------------------------------------+
+SELECT 79 AS ascii_byte, TOKENIZE(CONVERT(X'416c7068614f4245544120313233207a5a' USING utf8mb4),'beng','[{"output":"all"}]');
++------------+----------------------------------------------------------------------------------------------------+
+| ascii_byte | TOKENIZE(CONVERT(X'416c7068614f4245544120313233207a5a' USING utf8mb4),'beng','[{"output":"all"}]') |
++------------+----------------------------------------------------------------------------------------------------+
+|         79 | {"tokens": [{"123": 1}, {"alphaobeta": 1}], "doc_len": 2}                                          |
++------------+----------------------------------------------------------------------------------------------------+
+SELECT 80 AS ascii_byte, TOKENIZE(CONVERT(X'416c706861504245544120313233207a5a' USING utf8mb4),'beng','[{"output":"all"}]');
++------------+----------------------------------------------------------------------------------------------------+
+| ascii_byte | TOKENIZE(CONVERT(X'416c706861504245544120313233207a5a' USING utf8mb4),'beng','[{"output":"all"}]') |
++------------+----------------------------------------------------------------------------------------------------+
+|         80 | {"tokens": [{"123": 1}, {"alphapbeta": 1}], "doc_len": 2}                                          |
++------------+----------------------------------------------------------------------------------------------------+
+SELECT 81 AS ascii_byte, TOKENIZE(CONVERT(X'416c706861514245544120313233207a5a' USING utf8mb4),'beng','[{"output":"all"}]');
++------------+----------------------------------------------------------------------------------------------------+
+| ascii_byte | TOKENIZE(CONVERT(X'416c706861514245544120313233207a5a' USING utf8mb4),'beng','[{"output":"all"}]') |
++------------+----------------------------------------------------------------------------------------------------+
+|         81 | {"tokens": [{"123": 1}, {"alphaqbeta": 1}], "doc_len": 2}                                          |
++------------+----------------------------------------------------------------------------------------------------+
+SELECT 82 AS ascii_byte, TOKENIZE(CONVERT(X'416c706861524245544120313233207a5a' USING utf8mb4),'beng','[{"output":"all"}]');
++------------+----------------------------------------------------------------------------------------------------+
+| ascii_byte | TOKENIZE(CONVERT(X'416c706861524245544120313233207a5a' USING utf8mb4),'beng','[{"output":"all"}]') |
++------------+----------------------------------------------------------------------------------------------------+
+|         82 | {"tokens": [{"123": 1}, {"alpharbeta": 1}], "doc_len": 2}                                          |
++------------+----------------------------------------------------------------------------------------------------+
+SELECT 83 AS ascii_byte, TOKENIZE(CONVERT(X'416c706861534245544120313233207a5a' USING utf8mb4),'beng','[{"output":"all"}]');
++------------+----------------------------------------------------------------------------------------------------+
+| ascii_byte | TOKENIZE(CONVERT(X'416c706861534245544120313233207a5a' USING utf8mb4),'beng','[{"output":"all"}]') |
++------------+----------------------------------------------------------------------------------------------------+
+|         83 | {"tokens": [{"123": 1}, {"alphasbeta": 1}], "doc_len": 2}                                          |
++------------+----------------------------------------------------------------------------------------------------+
+SELECT 84 AS ascii_byte, TOKENIZE(CONVERT(X'416c706861544245544120313233207a5a' USING utf8mb4),'beng','[{"output":"all"}]');
++------------+----------------------------------------------------------------------------------------------------+
+| ascii_byte | TOKENIZE(CONVERT(X'416c706861544245544120313233207a5a' USING utf8mb4),'beng','[{"output":"all"}]') |
++------------+----------------------------------------------------------------------------------------------------+
+|         84 | {"tokens": [{"alphatbeta": 1}, {"123": 1}], "doc_len": 2}                                          |
++------------+----------------------------------------------------------------------------------------------------+
+SELECT 85 AS ascii_byte, TOKENIZE(CONVERT(X'416c706861554245544120313233207a5a' USING utf8mb4),'beng','[{"output":"all"}]');
++------------+----------------------------------------------------------------------------------------------------+
+| ascii_byte | TOKENIZE(CONVERT(X'416c706861554245544120313233207a5a' USING utf8mb4),'beng','[{"output":"all"}]') |
++------------+----------------------------------------------------------------------------------------------------+
+|         85 | {"tokens": [{"123": 1}, {"alphaubeta": 1}], "doc_len": 2}                                          |
++------------+----------------------------------------------------------------------------------------------------+
+SELECT 86 AS ascii_byte, TOKENIZE(CONVERT(X'416c706861564245544120313233207a5a' USING utf8mb4),'beng','[{"output":"all"}]');
++------------+----------------------------------------------------------------------------------------------------+
+| ascii_byte | TOKENIZE(CONVERT(X'416c706861564245544120313233207a5a' USING utf8mb4),'beng','[{"output":"all"}]') |
++------------+----------------------------------------------------------------------------------------------------+
+|         86 | {"tokens": [{"123": 1}, {"alphavbeta": 1}], "doc_len": 2}                                          |
++------------+----------------------------------------------------------------------------------------------------+
+SELECT 87 AS ascii_byte, TOKENIZE(CONVERT(X'416c706861574245544120313233207a5a' USING utf8mb4),'beng','[{"output":"all"}]');
++------------+----------------------------------------------------------------------------------------------------+
+| ascii_byte | TOKENIZE(CONVERT(X'416c706861574245544120313233207a5a' USING utf8mb4),'beng','[{"output":"all"}]') |
++------------+----------------------------------------------------------------------------------------------------+
+|         87 | {"tokens": [{"123": 1}, {"alphawbeta": 1}], "doc_len": 2}                                          |
++------------+----------------------------------------------------------------------------------------------------+
+SELECT 88 AS ascii_byte, TOKENIZE(CONVERT(X'416c706861584245544120313233207a5a' USING utf8mb4),'beng','[{"output":"all"}]');
++------------+----------------------------------------------------------------------------------------------------+
+| ascii_byte | TOKENIZE(CONVERT(X'416c706861584245544120313233207a5a' USING utf8mb4),'beng','[{"output":"all"}]') |
++------------+----------------------------------------------------------------------------------------------------+
+|         88 | {"tokens": [{"alphaxbeta": 1}, {"123": 1}], "doc_len": 2}                                          |
++------------+----------------------------------------------------------------------------------------------------+
+SELECT 89 AS ascii_byte, TOKENIZE(CONVERT(X'416c706861594245544120313233207a5a' USING utf8mb4),'beng','[{"output":"all"}]');
++------------+----------------------------------------------------------------------------------------------------+
+| ascii_byte | TOKENIZE(CONVERT(X'416c706861594245544120313233207a5a' USING utf8mb4),'beng','[{"output":"all"}]') |
++------------+----------------------------------------------------------------------------------------------------+
+|         89 | {"tokens": [{"alphaybeta": 1}, {"123": 1}], "doc_len": 2}                                          |
++------------+----------------------------------------------------------------------------------------------------+
+SELECT 90 AS ascii_byte, TOKENIZE(CONVERT(X'416c7068615a4245544120313233207a5a' USING utf8mb4),'beng','[{"output":"all"}]');
++------------+----------------------------------------------------------------------------------------------------+
+| ascii_byte | TOKENIZE(CONVERT(X'416c7068615a4245544120313233207a5a' USING utf8mb4),'beng','[{"output":"all"}]') |
++------------+----------------------------------------------------------------------------------------------------+
+|         90 | {"tokens": [{"123": 1}, {"alphazbeta": 1}], "doc_len": 2}                                          |
++------------+----------------------------------------------------------------------------------------------------+
+SELECT 91 AS ascii_byte, TOKENIZE(CONVERT(X'416c7068615b4245544120313233207a5a' USING utf8mb4),'beng','[{"output":"all"}]');
++------------+----------------------------------------------------------------------------------------------------+
+| ascii_byte | TOKENIZE(CONVERT(X'416c7068615b4245544120313233207a5a' USING utf8mb4),'beng','[{"output":"all"}]') |
++------------+----------------------------------------------------------------------------------------------------+
+|         91 | {"tokens": [{"123": 1}, {"alpha": 1}, {"beta": 1}], "doc_len": 3}                                  |
++------------+----------------------------------------------------------------------------------------------------+
+SELECT 92 AS ascii_byte, TOKENIZE(CONVERT(X'416c7068615c4245544120313233207a5a' USING utf8mb4),'beng','[{"output":"all"}]');
++------------+----------------------------------------------------------------------------------------------------+
+| ascii_byte | TOKENIZE(CONVERT(X'416c7068615c4245544120313233207a5a' USING utf8mb4),'beng','[{"output":"all"}]') |
++------------+----------------------------------------------------------------------------------------------------+
+|         92 | {"tokens": [{"123": 1}, {"alpha": 1}, {"beta": 1}], "doc_len": 3}                                  |
++------------+----------------------------------------------------------------------------------------------------+
+SELECT 93 AS ascii_byte, TOKENIZE(CONVERT(X'416c7068615d4245544120313233207a5a' USING utf8mb4),'beng','[{"output":"all"}]');
++------------+----------------------------------------------------------------------------------------------------+
+| ascii_byte | TOKENIZE(CONVERT(X'416c7068615d4245544120313233207a5a' USING utf8mb4),'beng','[{"output":"all"}]') |
++------------+----------------------------------------------------------------------------------------------------+
+|         93 | {"tokens": [{"123": 1}, {"alpha": 1}, {"beta": 1}], "doc_len": 3}                                  |
++------------+----------------------------------------------------------------------------------------------------+
+SELECT 94 AS ascii_byte, TOKENIZE(CONVERT(X'416c7068615e4245544120313233207a5a' USING utf8mb4),'beng','[{"output":"all"}]');
++------------+----------------------------------------------------------------------------------------------------+
+| ascii_byte | TOKENIZE(CONVERT(X'416c7068615e4245544120313233207a5a' USING utf8mb4),'beng','[{"output":"all"}]') |
++------------+----------------------------------------------------------------------------------------------------+
+|         94 | {"tokens": [{"123": 1}, {"alpha": 1}, {"beta": 1}], "doc_len": 3}                                  |
++------------+----------------------------------------------------------------------------------------------------+
+SELECT 95 AS ascii_byte, TOKENIZE(CONVERT(X'416c7068615f4245544120313233207a5a' USING utf8mb4),'beng','[{"output":"all"}]');
++------------+----------------------------------------------------------------------------------------------------+
+| ascii_byte | TOKENIZE(CONVERT(X'416c7068615f4245544120313233207a5a' USING utf8mb4),'beng','[{"output":"all"}]') |
++------------+----------------------------------------------------------------------------------------------------+
+|         95 | {"tokens": [{"123": 1}, {"alpha": 1}, {"beta": 1}], "doc_len": 3}                                  |
++------------+----------------------------------------------------------------------------------------------------+
+SELECT 96 AS ascii_byte, TOKENIZE(CONVERT(X'416c706861604245544120313233207a5a' USING utf8mb4),'beng','[{"output":"all"}]');
++------------+----------------------------------------------------------------------------------------------------+
+| ascii_byte | TOKENIZE(CONVERT(X'416c706861604245544120313233207a5a' USING utf8mb4),'beng','[{"output":"all"}]') |
++------------+----------------------------------------------------------------------------------------------------+
+|         96 | {"tokens": [{"123": 1}, {"alpha": 1}, {"beta": 1}], "doc_len": 3}                                  |
++------------+----------------------------------------------------------------------------------------------------+
+SELECT 97 AS ascii_byte, TOKENIZE(CONVERT(X'416c706861614245544120313233207a5a' USING utf8mb4),'beng','[{"output":"all"}]');
++------------+----------------------------------------------------------------------------------------------------+
+| ascii_byte | TOKENIZE(CONVERT(X'416c706861614245544120313233207a5a' USING utf8mb4),'beng','[{"output":"all"}]') |
++------------+----------------------------------------------------------------------------------------------------+
+|         97 | {"tokens": [{"123": 1}, {"alphaabeta": 1}], "doc_len": 2}                                          |
++------------+----------------------------------------------------------------------------------------------------+
+SELECT 98 AS ascii_byte, TOKENIZE(CONVERT(X'416c706861624245544120313233207a5a' USING utf8mb4),'beng','[{"output":"all"}]');
++------------+----------------------------------------------------------------------------------------------------+
+| ascii_byte | TOKENIZE(CONVERT(X'416c706861624245544120313233207a5a' USING utf8mb4),'beng','[{"output":"all"}]') |
++------------+----------------------------------------------------------------------------------------------------+
+|         98 | {"tokens": [{"123": 1}, {"alphabbeta": 1}], "doc_len": 2}                                          |
++------------+----------------------------------------------------------------------------------------------------+
+SELECT 99 AS ascii_byte, TOKENIZE(CONVERT(X'416c706861634245544120313233207a5a' USING utf8mb4),'beng','[{"output":"all"}]');
++------------+----------------------------------------------------------------------------------------------------+
+| ascii_byte | TOKENIZE(CONVERT(X'416c706861634245544120313233207a5a' USING utf8mb4),'beng','[{"output":"all"}]') |
++------------+----------------------------------------------------------------------------------------------------+
+|         99 | {"tokens": [{"alphacbeta": 1}, {"123": 1}], "doc_len": 2}                                          |
++------------+----------------------------------------------------------------------------------------------------+
+SELECT 100 AS ascii_byte, TOKENIZE(CONVERT(X'416c706861644245544120313233207a5a' USING utf8mb4),'beng','[{"output":"all"}]');
++------------+----------------------------------------------------------------------------------------------------+
+| ascii_byte | TOKENIZE(CONVERT(X'416c706861644245544120313233207a5a' USING utf8mb4),'beng','[{"output":"all"}]') |
++------------+----------------------------------------------------------------------------------------------------+
+|        100 | {"tokens": [{"123": 1}, {"alphadbeta": 1}], "doc_len": 2}                                          |
++------------+----------------------------------------------------------------------------------------------------+
+SELECT 101 AS ascii_byte, TOKENIZE(CONVERT(X'416c706861654245544120313233207a5a' USING utf8mb4),'beng','[{"output":"all"}]');
++------------+----------------------------------------------------------------------------------------------------+
+| ascii_byte | TOKENIZE(CONVERT(X'416c706861654245544120313233207a5a' USING utf8mb4),'beng','[{"output":"all"}]') |
++------------+----------------------------------------------------------------------------------------------------+
+|        101 | {"tokens": [{"123": 1}, {"alphaebeta": 1}], "doc_len": 2}                                          |
++------------+----------------------------------------------------------------------------------------------------+
+SELECT 102 AS ascii_byte, TOKENIZE(CONVERT(X'416c706861664245544120313233207a5a' USING utf8mb4),'beng','[{"output":"all"}]');
++------------+----------------------------------------------------------------------------------------------------+
+| ascii_byte | TOKENIZE(CONVERT(X'416c706861664245544120313233207a5a' USING utf8mb4),'beng','[{"output":"all"}]') |
++------------+----------------------------------------------------------------------------------------------------+
+|        102 | {"tokens": [{"123": 1}, {"alphafbeta": 1}], "doc_len": 2}                                          |
++------------+----------------------------------------------------------------------------------------------------+
+SELECT 103 AS ascii_byte, TOKENIZE(CONVERT(X'416c706861674245544120313233207a5a' USING utf8mb4),'beng','[{"output":"all"}]');
++------------+----------------------------------------------------------------------------------------------------+
+| ascii_byte | TOKENIZE(CONVERT(X'416c706861674245544120313233207a5a' USING utf8mb4),'beng','[{"output":"all"}]') |
++------------+----------------------------------------------------------------------------------------------------+
+|        103 | {"tokens": [{"123": 1}, {"alphagbeta": 1}], "doc_len": 2}                                          |
++------------+----------------------------------------------------------------------------------------------------+
+SELECT 104 AS ascii_byte, TOKENIZE(CONVERT(X'416c706861684245544120313233207a5a' USING utf8mb4),'beng','[{"output":"all"}]');
++------------+----------------------------------------------------------------------------------------------------+
+| ascii_byte | TOKENIZE(CONVERT(X'416c706861684245544120313233207a5a' USING utf8mb4),'beng','[{"output":"all"}]') |
++------------+----------------------------------------------------------------------------------------------------+
+|        104 | {"tokens": [{"123": 1}, {"alphahbeta": 1}], "doc_len": 2}                                          |
++------------+----------------------------------------------------------------------------------------------------+
+SELECT 105 AS ascii_byte, TOKENIZE(CONVERT(X'416c706861694245544120313233207a5a' USING utf8mb4),'beng','[{"output":"all"}]');
++------------+----------------------------------------------------------------------------------------------------+
+| ascii_byte | TOKENIZE(CONVERT(X'416c706861694245544120313233207a5a' USING utf8mb4),'beng','[{"output":"all"}]') |
++------------+----------------------------------------------------------------------------------------------------+
+|        105 | {"tokens": [{"123": 1}, {"alphaibeta": 1}], "doc_len": 2}                                          |
++------------+----------------------------------------------------------------------------------------------------+
+SELECT 106 AS ascii_byte, TOKENIZE(CONVERT(X'416c7068616a4245544120313233207a5a' USING utf8mb4),'beng','[{"output":"all"}]');
++------------+----------------------------------------------------------------------------------------------------+
+| ascii_byte | TOKENIZE(CONVERT(X'416c7068616a4245544120313233207a5a' USING utf8mb4),'beng','[{"output":"all"}]') |
++------------+----------------------------------------------------------------------------------------------------+
+|        106 | {"tokens": [{"123": 1}, {"alphajbeta": 1}], "doc_len": 2}                                          |
++------------+----------------------------------------------------------------------------------------------------+
+SELECT 107 AS ascii_byte, TOKENIZE(CONVERT(X'416c7068616b4245544120313233207a5a' USING utf8mb4),'beng','[{"output":"all"}]');
++------------+----------------------------------------------------------------------------------------------------+
+| ascii_byte | TOKENIZE(CONVERT(X'416c7068616b4245544120313233207a5a' USING utf8mb4),'beng','[{"output":"all"}]') |
++------------+----------------------------------------------------------------------------------------------------+
+|        107 | {"tokens": [{"123": 1}, {"alphakbeta": 1}], "doc_len": 2}                                          |
++------------+----------------------------------------------------------------------------------------------------+
+SELECT 108 AS ascii_byte, TOKENIZE(CONVERT(X'416c7068616c4245544120313233207a5a' USING utf8mb4),'beng','[{"output":"all"}]');
++------------+----------------------------------------------------------------------------------------------------+
+| ascii_byte | TOKENIZE(CONVERT(X'416c7068616c4245544120313233207a5a' USING utf8mb4),'beng','[{"output":"all"}]') |
++------------+----------------------------------------------------------------------------------------------------+
+|        108 | {"tokens": [{"alphalbeta": 1}, {"123": 1}], "doc_len": 2}                                          |
++------------+----------------------------------------------------------------------------------------------------+
+SELECT 109 AS ascii_byte, TOKENIZE(CONVERT(X'416c7068616d4245544120313233207a5a' USING utf8mb4),'beng','[{"output":"all"}]');
++------------+----------------------------------------------------------------------------------------------------+
+| ascii_byte | TOKENIZE(CONVERT(X'416c7068616d4245544120313233207a5a' USING utf8mb4),'beng','[{"output":"all"}]') |
++------------+----------------------------------------------------------------------------------------------------+
+|        109 | {"tokens": [{"alphambeta": 1}, {"123": 1}], "doc_len": 2}                                          |
++------------+----------------------------------------------------------------------------------------------------+
+SELECT 110 AS ascii_byte, TOKENIZE(CONVERT(X'416c7068616e4245544120313233207a5a' USING utf8mb4),'beng','[{"output":"all"}]');
++------------+----------------------------------------------------------------------------------------------------+
+| ascii_byte | TOKENIZE(CONVERT(X'416c7068616e4245544120313233207a5a' USING utf8mb4),'beng','[{"output":"all"}]') |
++------------+----------------------------------------------------------------------------------------------------+
+|        110 | {"tokens": [{"123": 1}, {"alphanbeta": 1}], "doc_len": 2}                                          |
++------------+----------------------------------------------------------------------------------------------------+
+SELECT 111 AS ascii_byte, TOKENIZE(CONVERT(X'416c7068616f4245544120313233207a5a' USING utf8mb4),'beng','[{"output":"all"}]');
++------------+----------------------------------------------------------------------------------------------------+
+| ascii_byte | TOKENIZE(CONVERT(X'416c7068616f4245544120313233207a5a' USING utf8mb4),'beng','[{"output":"all"}]') |
++------------+----------------------------------------------------------------------------------------------------+
+|        111 | {"tokens": [{"123": 1}, {"alphaobeta": 1}], "doc_len": 2}                                          |
++------------+----------------------------------------------------------------------------------------------------+
+SELECT 112 AS ascii_byte, TOKENIZE(CONVERT(X'416c706861704245544120313233207a5a' USING utf8mb4),'beng','[{"output":"all"}]');
++------------+----------------------------------------------------------------------------------------------------+
+| ascii_byte | TOKENIZE(CONVERT(X'416c706861704245544120313233207a5a' USING utf8mb4),'beng','[{"output":"all"}]') |
++------------+----------------------------------------------------------------------------------------------------+
+|        112 | {"tokens": [{"123": 1}, {"alphapbeta": 1}], "doc_len": 2}                                          |
++------------+----------------------------------------------------------------------------------------------------+
+SELECT 113 AS ascii_byte, TOKENIZE(CONVERT(X'416c706861714245544120313233207a5a' USING utf8mb4),'beng','[{"output":"all"}]');
++------------+----------------------------------------------------------------------------------------------------+
+| ascii_byte | TOKENIZE(CONVERT(X'416c706861714245544120313233207a5a' USING utf8mb4),'beng','[{"output":"all"}]') |
++------------+----------------------------------------------------------------------------------------------------+
+|        113 | {"tokens": [{"123": 1}, {"alphaqbeta": 1}], "doc_len": 2}                                          |
++------------+----------------------------------------------------------------------------------------------------+
+SELECT 114 AS ascii_byte, TOKENIZE(CONVERT(X'416c706861724245544120313233207a5a' USING utf8mb4),'beng','[{"output":"all"}]');
++------------+----------------------------------------------------------------------------------------------------+
+| ascii_byte | TOKENIZE(CONVERT(X'416c706861724245544120313233207a5a' USING utf8mb4),'beng','[{"output":"all"}]') |
++------------+----------------------------------------------------------------------------------------------------+
+|        114 | {"tokens": [{"123": 1}, {"alpharbeta": 1}], "doc_len": 2}                                          |
++------------+----------------------------------------------------------------------------------------------------+
+SELECT 115 AS ascii_byte, TOKENIZE(CONVERT(X'416c706861734245544120313233207a5a' USING utf8mb4),'beng','[{"output":"all"}]');
++------------+----------------------------------------------------------------------------------------------------+
+| ascii_byte | TOKENIZE(CONVERT(X'416c706861734245544120313233207a5a' USING utf8mb4),'beng','[{"output":"all"}]') |
++------------+----------------------------------------------------------------------------------------------------+
+|        115 | {"tokens": [{"123": 1}, {"alphasbeta": 1}], "doc_len": 2}                                          |
++------------+----------------------------------------------------------------------------------------------------+
+SELECT 116 AS ascii_byte, TOKENIZE(CONVERT(X'416c706861744245544120313233207a5a' USING utf8mb4),'beng','[{"output":"all"}]');
++------------+----------------------------------------------------------------------------------------------------+
+| ascii_byte | TOKENIZE(CONVERT(X'416c706861744245544120313233207a5a' USING utf8mb4),'beng','[{"output":"all"}]') |
++------------+----------------------------------------------------------------------------------------------------+
+|        116 | {"tokens": [{"alphatbeta": 1}, {"123": 1}], "doc_len": 2}                                          |
++------------+----------------------------------------------------------------------------------------------------+
+SELECT 117 AS ascii_byte, TOKENIZE(CONVERT(X'416c706861754245544120313233207a5a' USING utf8mb4),'beng','[{"output":"all"}]');
++------------+----------------------------------------------------------------------------------------------------+
+| ascii_byte | TOKENIZE(CONVERT(X'416c706861754245544120313233207a5a' USING utf8mb4),'beng','[{"output":"all"}]') |
++------------+----------------------------------------------------------------------------------------------------+
+|        117 | {"tokens": [{"123": 1}, {"alphaubeta": 1}], "doc_len": 2}                                          |
++------------+----------------------------------------------------------------------------------------------------+
+SELECT 118 AS ascii_byte, TOKENIZE(CONVERT(X'416c706861764245544120313233207a5a' USING utf8mb4),'beng','[{"output":"all"}]');
++------------+----------------------------------------------------------------------------------------------------+
+| ascii_byte | TOKENIZE(CONVERT(X'416c706861764245544120313233207a5a' USING utf8mb4),'beng','[{"output":"all"}]') |
++------------+----------------------------------------------------------------------------------------------------+
+|        118 | {"tokens": [{"123": 1}, {"alphavbeta": 1}], "doc_len": 2}                                          |
++------------+----------------------------------------------------------------------------------------------------+
+SELECT 119 AS ascii_byte, TOKENIZE(CONVERT(X'416c706861774245544120313233207a5a' USING utf8mb4),'beng','[{"output":"all"}]');
++------------+----------------------------------------------------------------------------------------------------+
+| ascii_byte | TOKENIZE(CONVERT(X'416c706861774245544120313233207a5a' USING utf8mb4),'beng','[{"output":"all"}]') |
++------------+----------------------------------------------------------------------------------------------------+
+|        119 | {"tokens": [{"123": 1}, {"alphawbeta": 1}], "doc_len": 2}                                          |
++------------+----------------------------------------------------------------------------------------------------+
+SELECT 120 AS ascii_byte, TOKENIZE(CONVERT(X'416c706861784245544120313233207a5a' USING utf8mb4),'beng','[{"output":"all"}]');
++------------+----------------------------------------------------------------------------------------------------+
+| ascii_byte | TOKENIZE(CONVERT(X'416c706861784245544120313233207a5a' USING utf8mb4),'beng','[{"output":"all"}]') |
++------------+----------------------------------------------------------------------------------------------------+
+|        120 | {"tokens": [{"alphaxbeta": 1}, {"123": 1}], "doc_len": 2}                                          |
++------------+----------------------------------------------------------------------------------------------------+
+SELECT 121 AS ascii_byte, TOKENIZE(CONVERT(X'416c706861794245544120313233207a5a' USING utf8mb4),'beng','[{"output":"all"}]');
++------------+----------------------------------------------------------------------------------------------------+
+| ascii_byte | TOKENIZE(CONVERT(X'416c706861794245544120313233207a5a' USING utf8mb4),'beng','[{"output":"all"}]') |
++------------+----------------------------------------------------------------------------------------------------+
+|        121 | {"tokens": [{"alphaybeta": 1}, {"123": 1}], "doc_len": 2}                                          |
++------------+----------------------------------------------------------------------------------------------------+
+SELECT 122 AS ascii_byte, TOKENIZE(CONVERT(X'416c7068617a4245544120313233207a5a' USING utf8mb4),'beng','[{"output":"all"}]');
++------------+----------------------------------------------------------------------------------------------------+
+| ascii_byte | TOKENIZE(CONVERT(X'416c7068617a4245544120313233207a5a' USING utf8mb4),'beng','[{"output":"all"}]') |
++------------+----------------------------------------------------------------------------------------------------+
+|        122 | {"tokens": [{"123": 1}, {"alphazbeta": 1}], "doc_len": 2}                                          |
++------------+----------------------------------------------------------------------------------------------------+
+SELECT 123 AS ascii_byte, TOKENIZE(CONVERT(X'416c7068617b4245544120313233207a5a' USING utf8mb4),'beng','[{"output":"all"}]');
++------------+----------------------------------------------------------------------------------------------------+
+| ascii_byte | TOKENIZE(CONVERT(X'416c7068617b4245544120313233207a5a' USING utf8mb4),'beng','[{"output":"all"}]') |
++------------+----------------------------------------------------------------------------------------------------+
+|        123 | {"tokens": [{"123": 1}, {"alpha": 1}, {"beta": 1}], "doc_len": 3}                                  |
++------------+----------------------------------------------------------------------------------------------------+
+SELECT 124 AS ascii_byte, TOKENIZE(CONVERT(X'416c7068617c4245544120313233207a5a' USING utf8mb4),'beng','[{"output":"all"}]');
++------------+----------------------------------------------------------------------------------------------------+
+| ascii_byte | TOKENIZE(CONVERT(X'416c7068617c4245544120313233207a5a' USING utf8mb4),'beng','[{"output":"all"}]') |
++------------+----------------------------------------------------------------------------------------------------+
+|        124 | {"tokens": [{"123": 1}, {"alpha": 1}, {"beta": 1}], "doc_len": 3}                                  |
++------------+----------------------------------------------------------------------------------------------------+
+SELECT 125 AS ascii_byte, TOKENIZE(CONVERT(X'416c7068617d4245544120313233207a5a' USING utf8mb4),'beng','[{"output":"all"}]');
++------------+----------------------------------------------------------------------------------------------------+
+| ascii_byte | TOKENIZE(CONVERT(X'416c7068617d4245544120313233207a5a' USING utf8mb4),'beng','[{"output":"all"}]') |
++------------+----------------------------------------------------------------------------------------------------+
+|        125 | {"tokens": [{"123": 1}, {"alpha": 1}, {"beta": 1}], "doc_len": 3}                                  |
++------------+----------------------------------------------------------------------------------------------------+
+SELECT 126 AS ascii_byte, TOKENIZE(CONVERT(X'416c7068617e4245544120313233207a5a' USING utf8mb4),'beng','[{"output":"all"}]');
++------------+----------------------------------------------------------------------------------------------------+
+| ascii_byte | TOKENIZE(CONVERT(X'416c7068617e4245544120313233207a5a' USING utf8mb4),'beng','[{"output":"all"}]') |
++------------+----------------------------------------------------------------------------------------------------+
+|        126 | {"tokens": [{"123": 1}, {"alpha": 1}, {"beta": 1}], "doc_len": 3}                                  |
++------------+----------------------------------------------------------------------------------------------------+
+SELECT 127 AS ascii_byte, TOKENIZE(CONVERT(X'416c7068617f4245544120313233207a5a' USING utf8mb4),'beng','[{"output":"all"}]');
++------------+----------------------------------------------------------------------------------------------------+
+| ascii_byte | TOKENIZE(CONVERT(X'416c7068617f4245544120313233207a5a' USING utf8mb4),'beng','[{"output":"all"}]') |
++------------+----------------------------------------------------------------------------------------------------+
+|        127 | {"tokens": [{"123": 1}, {"alpha": 1}, {"beta": 1}], "doc_len": 3}                                  |
++------------+----------------------------------------------------------------------------------------------------+
+CREATE TABLE docs(id INT PRIMARY KEY, body LONGTEXT COLLATE utf8mb4_bin);
+ALTER TABLE docs ADD FULLTEXT INDEX ft(body) WITH PARSER ik;
+SELECT id, MATCH(body) AGAINST('database') AS score FROM docs WHERE MATCH(body) AGAINST('database') ORDER BY id;
++----+-------+
+| id | score |
++----+-------+
++----+-------+
+SELECT id, MATCH(body) AGAINST('全文索引') AS score FROM docs WHERE MATCH(body) AGAINST('全文索引') ORDER BY id;
++----+--------------------+
+| id | score              |
++----+--------------------+
+|  3 | 3.9503724697715987 |
+| 15 | 3.9503724697715987 |
+| 27 | 3.9503724697715987 |
+| 39 | 3.9503724697715987 |
+| 51 | 3.9503724697715987 |
+| 63 | 3.9503724697715987 |
+| 75 | 3.9503724697715987 |
+| 87 | 3.9503724697715987 |
++----+--------------------+
+SELECT id, MATCH(body) AGAINST('中华人民共和国') AS score FROM docs WHERE MATCH(body) AGAINST('中华人民共和国') ORDER BY id;
++----+--------------------+
+| id | score              |
++----+--------------------+
+|  4 | 3.9358827470155955 |
+| 16 | 3.9358827470155955 |
+| 28 | 3.9358827470155955 |
+| 40 | 3.9358827470155955 |
+| 52 | 3.9358827470155955 |
+| 64 | 3.9358827470155955 |
+| 76 | 3.9358827470155955 |
+| 88 | 3.9358827470155955 |
++----+--------------------+
+SELECT id, MATCH(body) AGAINST('alpha beta') AS score FROM docs WHERE MATCH(body) AGAINST('alpha beta') ORDER BY id;
++----+--------------------+
+| id | score              |
++----+--------------------+
+|  1 | 4.4959899074547085 |
+| 10 | 1.8292482132640207 |
+| 12 |  5.852878079404701 |
+| 13 | 4.4959899074547085 |
+| 22 | 1.8292482132640207 |
+| 24 |  5.852878079404701 |
+| 25 | 4.4959899074547085 |
+| 34 | 1.8292482132640207 |
+| 36 |  5.852878079404701 |
+| 37 | 4.4959899074547085 |
+| 46 | 1.8292482132640207 |
+| 48 |  5.852878079404701 |
+| 49 | 4.4959899074547085 |
+| 58 | 1.8292482132640207 |
+| 60 |  5.852878079404701 |
+| 61 | 4.4959899074547085 |
+| 70 | 1.8292482132640207 |
+| 72 |  5.852878079404701 |
+| 73 | 4.4959899074547085 |
+| 82 | 1.8292482132640207 |
+| 84 |  5.852878079404701 |
+| 85 | 4.4959899074547085 |
+| 94 | 1.8292482132640207 |
+| 96 |  5.852878079404701 |
++----+--------------------+
+SELECT id, MATCH(body) AGAINST('omega') AS score FROM docs WHERE MATCH(body) AGAINST('omega') ORDER BY id;
++----+-------------------+
+| id | score             |
++----+-------------------+
+| 12 | 1.232023227692142 |
+| 24 | 1.232023227692142 |
+| 36 | 1.232023227692142 |
+| 48 | 1.232023227692142 |
+| 60 | 1.232023227692142 |
+| 72 | 1.232023227692142 |
+| 84 | 1.232023227692142 |
+| 96 | 1.232023227692142 |
++----+-------------------+
+SELECT id, MATCH(body) AGAINST('最后') AS score FROM docs WHERE MATCH(body) AGAINST('最后') ORDER BY id;
++----+--------------------+
+| id | score              |
++----+--------------------+
+| 11 | 0.5624053969502923 |
+| 23 | 0.5624053969502923 |
+| 35 | 0.5624053969502923 |
+| 47 | 0.5624053969502923 |
+| 59 | 0.5624053969502923 |
+| 71 | 0.5624053969502923 |
+| 83 | 0.5624053969502923 |
+| 95 | 0.5624053969502923 |
++----+--------------------+
+SELECT id, MATCH(body) AGAINST('不存在') AS score FROM docs WHERE MATCH(body) AGAINST('不存在') ORDER BY id;
++----+-------+
+| id | score |
++----+-------+
++----+-------+
+ALTER TABLE docs DROP INDEX ft;
+ALTER TABLE docs ADD FULLTEXT INDEX ft(body) WITH PARSER beng;
+SELECT id, MATCH(body) AGAINST('database') AS score FROM docs WHERE MATCH(body) AGAINST('database') ORDER BY id;
++----+-------+
+| id | score |
++----+-------+
++----+-------+
+SELECT id, MATCH(body) AGAINST('全文索引') AS score FROM docs WHERE MATCH(body) AGAINST('全文索引') ORDER BY id;
++----+-------+
+| id | score |
++----+-------+
++----+-------+
+SELECT id, MATCH(body) AGAINST('中华人民共和国') AS score FROM docs WHERE MATCH(body) AGAINST('中华人民共和国') ORDER BY id;
++----+--------------------+
+| id | score              |
++----+--------------------+
+|  4 | 3.9262002589813503 |
+| 16 | 3.9262002589813503 |
+| 28 | 3.9262002589813503 |
+| 40 | 3.9262002589813503 |
+| 52 | 3.9262002589813503 |
+| 64 | 3.9262002589813503 |
+| 76 | 3.9262002589813503 |
+| 88 | 3.9262002589813503 |
++----+--------------------+
+SELECT id, MATCH(body) AGAINST('alpha beta') AS score FROM docs WHERE MATCH(body) AGAINST('alpha beta') ORDER BY id;
++----+--------------------+
+| id | score              |
++----+--------------------+
+|  1 |  4.459427970201821 |
+| 10 | 1.8240000525506477 |
+| 12 |  5.821792274800088 |
+| 13 |  4.459427970201821 |
+| 22 | 1.8240000525506477 |
+| 24 |  5.821792274800088 |
+| 25 |  4.459427970201821 |
+| 34 | 1.8240000525506477 |
+| 36 |  5.821792274800088 |
+| 37 |  4.459427970201821 |
+| 46 | 1.8240000525506477 |
+| 48 |  5.821792274800088 |
+| 49 |  4.459427970201821 |
+| 58 | 1.8240000525506477 |
+| 60 |  5.821792274800088 |
+| 61 |  4.459427970201821 |
+| 70 | 1.8240000525506477 |
+| 72 |  5.821792274800088 |
+| 73 |  4.459427970201821 |
+| 82 | 1.8240000525506477 |
+| 84 |  5.821792274800088 |
+| 85 |  4.459427970201821 |
+| 94 | 1.8240000525506477 |
+| 96 |  5.821792274800088 |
++----+--------------------+
+SELECT id, MATCH(body) AGAINST('omega') AS score FROM docs WHERE MATCH(body) AGAINST('omega') ORDER BY id;
++----+--------------------+
+| id | score              |
++----+--------------------+
+| 12 | 0.5723146743867941 |
+| 24 | 0.5723146743867941 |
+| 36 | 0.5723146743867941 |
+| 48 | 0.5723146743867941 |
+| 60 | 0.5723146743867941 |
+| 72 | 0.5723146743867941 |
+| 84 | 0.5723146743867941 |
+| 96 | 0.5723146743867941 |
++----+--------------------+
+SELECT id, MATCH(body) AGAINST('最后') AS score FROM docs WHERE MATCH(body) AGAINST('最后') ORDER BY id;
++----+-------+
+| id | score |
++----+-------+
++----+-------+
+SELECT id, MATCH(body) AGAINST('不存在') AS score FROM docs WHERE MATCH(body) AGAINST('不存在') ORDER BY id;
++----+-------+
+| id | score |
++----+-------+
++----+-------+
+ALTER TABLE docs DROP INDEX ft;
+CREATE TABLE max_docs LIKE docs;
+INSERT INTO max_docs SELECT * FROM docs;
+ALTER TABLE max_docs ADD FULLTEXT INDEX ft(body) WITH PARSER ik PARSER_PROPERTIES=(ik_mode='max_word');
+SELECT id,MATCH(body) AGAINST('中华人民共和国') AS score FROM max_docs WHERE MATCH(body) AGAINST('中华人民共和国') ORDER BY id;
++----+-------------------+
+| id | score             |
++----+-------------------+
+|  4 | 34.97363630631439 |
+| 16 | 34.97363630631439 |
+| 28 | 34.97363630631439 |
+| 40 | 34.97363630631439 |
+| 52 | 34.97363630631439 |
+| 64 | 34.97363630631439 |
+| 76 | 34.97363630631439 |
+| 88 | 34.97363630631439 |
++----+-------------------+
+DROP TABLE max_docs;
+ALTER TABLE docs ADD FULLTEXT INDEX ft(body) WITH PARSER beng;
+UPDATE docs SET body='ALPHA beta database' WHERE id IN (1,2);
+DELETE FROM docs WHERE id=3;
+SELECT id,MATCH(body) AGAINST('alpha database') AS score FROM docs WHERE MATCH(body) AGAINST('alpha database') ORDER BY id;
++----+--------------------+
+| id | score              |
++----+--------------------+
+|  1 |  7.773982783859214 |
+|  2 |  7.773982783859214 |
+| 10 | 1.7098271942046002 |
+| 12 |   2.21772444725073 |
+| 13 | 1.6988319757819033 |
+| 22 | 1.7098271942046002 |
+| 24 |   2.21772444725073 |
+| 25 | 1.6988319757819033 |
+| 34 | 1.7098271942046002 |
+| 36 |   2.21772444725073 |
+| 37 | 1.6988319757819033 |
+| 46 | 1.7098271942046002 |
+| 48 |   2.21772444725073 |
+| 49 | 1.6988319757819033 |
+| 58 | 1.7098271942046002 |
+| 60 |   2.21772444725073 |
+| 61 | 1.6988319757819033 |
+| 70 | 1.7098271942046002 |
+| 72 |   2.21772444725073 |
+| 73 | 1.6988319757819033 |
+| 82 | 1.7098271942046002 |
+| 84 |   2.21772444725073 |
+| 85 | 1.6988319757819033 |
+| 94 | 1.7098271942046002 |
+| 96 |   2.21772444725073 |
++----+--------------------+
+DROP DATABASE fts_s12_parser_workspace;

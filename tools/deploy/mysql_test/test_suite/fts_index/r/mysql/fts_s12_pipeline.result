@@ -1,0 +1,293 @@
+result_format: 4
+SET NAMES utf8mb4;
+DROP DATABASE IF EXISTS fts_s12_pipeline;
+CREATE DATABASE fts_s12_pipeline;
+USE fts_s12_pipeline;
+CREATE TABLE docs(id BIGINT PRIMARY KEY, nullable_id BIGINT, body LONGTEXT COLLATE utf8mb4_general_ci);
+INSERT INTO docs VALUES (1,NULL,'database audit'),(2,2,'DATABASE database performance'),
+ (3,NULL,'数据库全文索引 tokenizer'),(4,4,'数据库 database'),(5,NULL,''),(6,6,NULL),
+ (7,7,'café CAFÉ Straße ＡＢＣ'),(8,8,'database database database audit');
+INSERT INTO docs SELECT id+10,nullable_id,body FROM docs;
+INSERT INTO docs SELECT id+20,nullable_id,body FROM docs;
+ALTER TABLE docs ADD FULLTEXT INDEX ft(body) WITH PARSER ik;
+SELECT id,ROUND(MATCH(body) AGAINST('database 数据库'),8) FROM docs
+ WHERE MATCH(body) AGAINST('database 数据库') ORDER BY id;
++----+----------------------------------------------------+
+| id | ROUND(MATCH(body) AGAINST('database 数据库'),8)    |
++----+----------------------------------------------------+
+|  1 |                                         0.37162162 |
+|  2 |                                         0.42801556 |
+|  3 |                                         1.48339828 |
+|  4 |                                         1.94522655 |
+|  8 |                                         0.45081967 |
+| 11 |                                         0.37162162 |
+| 12 |                                         0.42801556 |
+| 13 |                                         1.48339828 |
+| 14 |                                         1.94522655 |
+| 18 |                                         0.45081967 |
+| 21 |                                         0.37162162 |
+| 22 |                                         0.42801556 |
+| 23 |                                         1.48339828 |
+| 24 |                                         1.94522655 |
+| 28 |                                         0.45081967 |
+| 31 |                                         0.37162162 |
+| 32 |                                         0.42801556 |
+| 33 |                                         1.48339828 |
+| 34 |                                         1.94522655 |
+| 38 |                                         0.45081967 |
++----+----------------------------------------------------+
+SELECT COUNT(*) FROM (SELECT id FROM docs WHERE MATCH(body) AGAINST('database 数据库') LIMIT 0) v;
++----------+
+| COUNT(*) |
++----------+
+|        0 |
++----------+
+SELECT COUNT(*) FROM (SELECT id FROM docs WHERE MATCH(body) AGAINST('database 数据库') LIMIT 3) v;
++----------+
+| COUNT(*) |
++----------+
+|        3 |
++----------+
+SELECT COUNT(*) FROM (SELECT id FROM docs WHERE MATCH(body) AGAINST('database 数据库') LIMIT 3 OFFSET 2) v;
++----------+
+| COUNT(*) |
++----------+
+|        3 |
++----------+
+SELECT COUNT(*) FROM (SELECT id FROM docs WHERE MATCH(body) AGAINST('database 数据库') LIMIT 3 OFFSET 100) v;
++----------+
+| COUNT(*) |
++----------+
+|        0 |
++----------+
+SELECT COUNT(*) FROM (SELECT id FROM docs WHERE MATCH(body) AGAINST('absentword') LIMIT 3) v;
++----------+
+| COUNT(*) |
++----------+
+|        0 |
++----------+
+SELECT COUNT(*) FROM (SELECT id FROM docs WHERE MATCH(body) AGAINST('') LIMIT 3) v;
++----------+
+| COUNT(*) |
++----------+
+|        0 |
++----------+
+SELECT COUNT(*) FROM (SELECT id FROM docs WHERE MATCH(body) AGAINST(NULL) LIMIT 3) v;
++----------+
+| COUNT(*) |
++----------+
+|        0 |
++----------+
+SELECT COUNT(*) FROM (SELECT id FROM docs WHERE MATCH(body) AGAINST('database')>0.1 LIMIT 3) v;
++----------+
+| COUNT(*) |
++----------+
+|        3 |
++----------+
+SELECT COUNT(*) FROM (SELECT id FROM docs WHERE MATCH(body) AGAINST('+database +audit' IN BOOLEAN MODE) LIMIT 3) v;
++----------+
+| COUNT(*) |
++----------+
+|        3 |
++----------+
+SELECT COUNT(*) FROM (SELECT id FROM docs WHERE MATCH(body) AGAINST('database') AND id>10 LIMIT 3) v;
++----------+
+| COUNT(*) |
++----------+
+|        3 |
++----------+
+SELECT COUNT(*) FROM (SELECT id FROM docs WHERE MATCH(body) AGAINST('database') ORDER BY id LIMIT 3) v;
++----------+
+| COUNT(*) |
++----------+
+|        3 |
++----------+
+SELECT COUNT(nullable_id) FROM (SELECT nullable_id FROM docs WHERE MATCH(body) AGAINST('database') LIMIT 6) v;
++--------------------+
+| COUNT(nullable_id) |
++--------------------+
+|                  6 |
++--------------------+
+SELECT SUM(id) FROM (SELECT id FROM docs WHERE MATCH(body) AGAINST('database') LIMIT 6) v;
++---------+
+| SUM(id) |
++---------+
+|     116 |
++---------+
+SELECT id FROM docs WHERE MATCH(body) AGAINST('database') LIMIT 6;
++----+
+| id |
++----+
+| 18 |
+|  8 |
+| 38 |
+| 28 |
+|  2 |
+| 22 |
++----+
+SELECT id,ROUND(MATCH(body) AGAINST('database'),8) AS score FROM docs
+ WHERE MATCH(body) AGAINST('database') ORDER BY score DESC,id LIMIT 6;
++----+------------+
+| id | score      |
++----+------------+
+|  8 | 0.45081967 |
+| 18 | 0.45081967 |
+| 28 | 0.45081967 |
+| 38 | 0.45081967 |
+|  2 | 0.42801556 |
+| 12 | 0.42801556 |
++----+------------+
+SELECT COUNT(*),SUM(id) FROM (SELECT id FROM docs WHERE MATCH(body) AGAINST('database') LIMIT 6) v;
++----------+---------+
+| COUNT(*) | SUM(id) |
++----------+---------+
+|        6 |     116 |
++----------+---------+
+PREPARE limited_count FROM 'SELECT COUNT(*) FROM (SELECT id FROM docs WHERE MATCH(body) AGAINST(?) LIMIT ? OFFSET ?) v';
+SET @term='database',@n=3,@off=2;
+EXECUTE limited_count USING @term,@n,@off;
++----------+
+| COUNT(*) |
++----------+
+|        3 |
++----------+
+SET @term='absentword',@n=100,@off=0;
+EXECUTE limited_count USING @term,@n,@off;
++----------+
+| COUNT(*) |
++----------+
+|        0 |
++----------+
+SET @term=NULL,@n=3,@off=0;
+EXECUTE limited_count USING @term,@n,@off;
++----------+
+| COUNT(*) |
++----------+
+|        0 |
++----------+
+DEALLOCATE PREPARE limited_count;
+CREATE TABLE heap_docs(id BIGINT, body LONGTEXT COLLATE utf8mb4_bin) ORGANIZATION=HEAP;
+INSERT INTO heap_docs SELECT id,body FROM docs;
+ALTER TABLE heap_docs ADD FULLTEXT INDEX ft(body) WITH PARSER beng;
+SELECT COUNT(*) FROM (SELECT id FROM heap_docs WHERE MATCH(body) AGAINST('database audit') LIMIT 5 OFFSET 2) v;
++----------+
+| COUNT(*) |
++----------+
+|        5 |
++----------+
+SELECT id FROM heap_docs WHERE MATCH(body) AGAINST('database audit') ORDER BY id;
++------+
+| id   |
++------+
+|    1 |
+|    2 |
+|    4 |
+|    8 |
+|   11 |
+|   12 |
+|   14 |
+|   18 |
+|   21 |
+|   22 |
+|   24 |
+|   28 |
+|   31 |
+|   32 |
+|   34 |
+|   38 |
++------+
+UPDATE docs SET body='other music' WHERE id=1;
+DELETE FROM docs WHERE id=2;
+SELECT COUNT(*) FROM (SELECT id FROM docs WHERE MATCH(body) AGAINST('database') LIMIT 100) v;
++----------+
+| COUNT(*) |
++----------+
+|       14 |
++----------+
+SELECT TOKENIZE('数据库 database DATABASE','ik');
++----------------------------------------------+
+| TOKENIZE('数据库 database DATABASE','ik')    |
++----------------------------------------------+
+| ["database", "数据库"]                       |
++----------------------------------------------+
+SELECT TOKENIZE('数据库 database DATABASE','beng');
++------------------------------------------------+
+| TOKENIZE('数据库 database DATABASE','beng')    |
++------------------------------------------------+
+| ["database", "数据库"]                         |
++------------------------------------------------+
+SELECT TOKENIZE('数据库 database DATABASE','space');
++-------------------------------------------------+
+| TOKENIZE('数据库 database DATABASE','space')    |
++-------------------------------------------------+
+| ["database", "数据库"]                          |
++-------------------------------------------------+
+SELECT TOKENIZE('数据库 database DATABASE','ngram');
++----------------------------------------------------------------+
+| TOKENIZE('数据库 database DATABASE','ngram')                   |
++----------------------------------------------------------------+
+| ["ab", "数据", "at", "se", "da", "ba", "ta", "据库", "as"]     |
++----------------------------------------------------------------+
+SELECT TOKENIZE('数据库 database DATABASE','ik');
++----------------------------------------------+
+| TOKENIZE('数据库 database DATABASE','ik')    |
++----------------------------------------------+
+| ["database", "数据库"]                       |
++----------------------------------------------+
+SELECT TOKENIZE(CAST(NULL AS CHAR CHARACTER SET utf8mb4),'ik');
++---------------------------------------------------------+
+| TOKENIZE(CAST(NULL AS CHAR CHARACTER SET utf8mb4),'ik') |
++---------------------------------------------------------+
+| []                                                      |
++---------------------------------------------------------+
+SELECT TOKENIZE('','beng');
++---------------------+
+| TOKENIZE('','beng') |
++---------------------+
+| []                  |
++---------------------+
+PREPARE tokenize_config FROM 'SELECT TOKENIZE(?, ?, ?)';
+SET @text='中华人民共和国 database DATABASE',@parser='ik',@props='[{"output":"all"}]';
+EXECUTE tokenize_config USING @text,@parser,@props;
++---------------------------------------------------------------------------+
+| TOKENIZE(?, ?, ?)                                                         |
++---------------------------------------------------------------------------+
+| {"tokens": [{"database": 2}, {"中华人民共和国": 1}], "doc_len": 3}        |
++---------------------------------------------------------------------------+
+SET @props='[{"output":"all"},{"additional_args":[{"ik_mode":"max_word"}]}]';
+EXECUTE tokenize_config USING @text,@parser,@props;
++-------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------+
+| TOKENIZE(?, ?, ?)                                                                                                                                                                                                 |
++-------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------+
+| {"tokens": [{"共和国": 1}, {"人民共和国": 1}, {"中华人民": 1}, {"共和": 1}, {"国": 1}, {"database": 2}, {"中华": 1}, {"中华人民共和国": 1}, {"华人": 1}, {"人民": 1}], "doc_len": 11}                             |
++-------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------+
+SET @parser='beng',@props='[{"output":"default"}]';
+EXECUTE tokenize_config USING @text,@parser,@props;
++---------------------------------------+
+| TOKENIZE(?, ?, ?)                     |
++---------------------------------------+
+| ["database", "中华人民共和国"]        |
++---------------------------------------+
+SET @parser='ngram',@props='[{"output":"all"},{"additional_args":[{"ngram_token_size":1}]}]';
+EXECUTE tokenize_config USING @text,@parser,@props;
++-----------------------------------------------------------------------------------------------------------------------------------------------------------------------------+
+| TOKENIZE(?, ?, ?)                                                                                                                                                           |
++-----------------------------------------------------------------------------------------------------------------------------------------------------------------------------+
+| {"tokens": [{"华": 1}, {"s": 2}, {"a": 6}, {"中": 1}, {"共": 1}, {"和": 1}, {"t": 2}, {"国": 1}, {"b": 2}, {"人": 1}, {"e": 2}, {"民": 1}, {"d": 2}], "doc_len": 23}        |
++-----------------------------------------------------------------------------------------------------------------------------------------------------------------------------+
+SET @props='[{"output":"all"},{"additional_args":[{"ngram_token_size":2}]}]';
+EXECUTE tokenize_config USING @text,@parser,@props;
++----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------+
+| TOKENIZE(?, ?, ?)                                                                                                                                                                                  |
++----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------+
+| {"tokens": [{"ab": 2}, {"at": 2}, {"se": 2}, {"da": 2}, {"民共": 1}, {"ba": 2}, {"ta": 2}, {"共和": 1}, {"中华": 1}, {"as": 2}, {"华人": 1}, {"和国": 1}, {"人民": 1}], "doc_len": 20}             |
++----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------+
+SET @parser='ik',@props='[{"output":"all"}]';
+EXECUTE tokenize_config USING @text,@parser,@props;
++---------------------------------------------------------------------------+
+| TOKENIZE(?, ?, ?)                                                         |
++---------------------------------------------------------------------------+
+| {"tokens": [{"database": 2}, {"中华人民共和国": 1}], "doc_len": 3}        |
++---------------------------------------------------------------------------+
+DEALLOCATE PREPARE tokenize_config;
+DROP DATABASE fts_s12_pipeline;

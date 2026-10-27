@@ -178,11 +178,13 @@ int ObTransformPreProcess::transform_one_stmt(common::ObIArray<ObParentDMLStmt> 
       }
     }
     if (OB_SUCC(ret)) {
-      if (stmt->get_match_exprs().count() > 0 &&
-          OB_FAIL(preserve_order_for_fulltext_search(stmt, is_happened))) {
-      } else {
-        trans_happened |= is_happened;
+      is_happened = false;
+      if (stmt->get_match_exprs().count() > 0) {
+        if (OB_FAIL(simplify_count_only_fts_view(parent_stmts, stmt, is_happened))) {
+        } else if (!is_happened && OB_FAIL(preserve_order_for_fulltext_search(stmt, is_happened))) {
+        }
       }
+      trans_happened |= is_happened;
     }
     if (OB_SUCC(ret) && OB_FAIL(reset_view_base(stmt))) {
     }
@@ -3790,6 +3792,64 @@ int ObTransformPreProcess::do_flatten_conditions(ObDMLStmt *stmt, ObIArray<ObRaw
 
 // full-text index queries on a single base table are processed with order preservation. 
 // (Order is not preserved in multi-table join scenarios.)
+int ObTransformPreProcess::simplify_count_only_fts_view(
+    const ObIArray<ObParentDMLStmt> &parent_stmts, ObDMLStmt *stmt, bool &trans_happened)
+{
+  int ret = OB_SUCCESS;
+  trans_happened = false;
+  ObDMLStmt *parent_stmt = parent_stmts.empty()
+      ? nullptr : parent_stmts.at(parent_stmts.count() - 1).stmt_;
+  if (nullptr == stmt || !stmt->is_select_stmt()
+      || nullptr == parent_stmt || !parent_stmt->is_select_stmt()) {
+    // Only a direct count-only derived table can discard its implicit order.
+  } else {
+    ObSelectStmt *child = static_cast<ObSelectStmt *>(stmt);
+    const ObSelectStmt *parent = static_cast<const ObSelectStmt *>(parent_stmt);
+    if (parent->is_single_table_stmt()
+        && parent->get_table_item(0)->is_generated_table()
+        && parent->get_table_item(0)->ref_query_ == child
+        && parent->is_scala_group_by() && 1 == parent->get_aggr_item_size()
+        && 1 == parent->get_select_item_size()
+        && parent->get_condition_exprs().empty() && parent->get_subquery_exprs().empty()
+        && !parent->has_having() && !parent->has_order_by() && !parent->has_limit()
+        && !parent->has_distinct() && !parent->has_window_function() && !parent->is_set_stmt()
+        && !parent->has_for_update()
+        && child->is_single_table_stmt() && child->get_table_item(0)->is_basic_table()
+        && child->has_limit() && nullptr == child->get_limit_percent_expr()
+        && !child->is_fetch_with_ties() && !child->has_for_update()
+        && !child->has_group_by() && !child->has_having() && !child->has_order_by()
+        && !child->has_distinct() && !child->has_window_function() && !child->is_set_stmt()
+        && child->get_subquery_exprs().empty()
+        && 1 == child->get_match_exprs().count() && 1 == child->get_condition_exprs().count()
+        && 1 == child->get_select_item_size()) {
+      const ObAggFunRawExpr *agg = parent->get_aggr_items().at(0);
+      ObRawExpr *projection = child->get_select_item(0).expr_;
+      ObMatchFunRawExpr *match = static_cast<ObMatchFunRawExpr *>(child->get_match_exprs().at(0));
+      ObRawExpr *filter = child->get_condition_exprs().at(0);
+      const bool bare_match = filter == match
+          || (nullptr != filter && T_OP_BOOL == filter->get_expr_type()
+              && 1 == filter->get_param_count() && filter->get_param_expr(0) == match);
+      if (nullptr != agg && T_FUN_COUNT == agg->get_expr_type() && 0 == agg->get_param_count()
+          && parent->get_select_item(0).expr_ == agg
+          && nullptr != projection && projection->is_column_ref_expr()
+          && static_cast<ObColumnRefRawExpr *>(projection)->is_rowkey_column()
+          && !static_cast<ObColumnRefRawExpr *>(projection)->is_generated_column()
+          && nullptr != match && NATURAL_LANGUAGE_MODE == match->get_mode_flag()
+          && !match->is_es_match() && bare_match) {
+        ObConstRawExpr *one = nullptr;
+        if (OB_FAIL(ObRawExprUtils::build_const_int_expr(*ctx_->expr_factory_, ObIntType, 1, one))) {
+        } else {
+          // COUNT(*) observes only cardinality. Keep LIMIT/OFFSET, discard the
+          // unused key projection, and avoid adding implicit BM25 ordering.
+          child->get_select_item(0).expr_ = one;
+          trans_happened = true;
+        }
+      }
+    }
+  }
+  return ret;
+}
+
 int ObTransformPreProcess::preserve_order_for_fulltext_search(ObDMLStmt *stmt, bool& trans_happened)
 {
   int ret = OB_SUCCESS;

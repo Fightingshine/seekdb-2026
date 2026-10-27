@@ -12039,9 +12039,9 @@ int ObLogPlan::prepare_text_retrieval_scan(const ObIArray<ObRawExpr *> &scan_mat
     ObTextRetrievalInfo &tr_info = table_scan->get_text_retrieval_info();
     tr_info.match_expr_ = match_against;
     tr_info.pushdown_match_filter_ = match_pred;
-    // A single-table COUNT(*) with a bare natural-language membership predicate
-    // observes neither scores nor row order. Keep all other query shapes on the
-    // scoring path, including thresholds, Boolean mode and functional lookup.
+    // COUNT(*) and a limited constant projection with no ordering observe
+    // neither scores nor row identity. The preprocessor creates the latter
+    // for count-only views; ordinary MATCH output retains its implicit order.
     if (NATURAL_LANGUAGE_MODE == match_against->get_mode_flag()
         && !match_against->is_es_match()
         && T_OP_BOOL == match_pred->get_expr_type()
@@ -12055,14 +12055,22 @@ int ObLogPlan::prepare_text_retrieval_scan(const ObIArray<ObRawExpr *> &scan_mat
           && 1 == sel->get_condition_exprs().count()
           && sel->get_condition_exprs().at(0) == match_pred
           && sel->get_subquery_exprs().empty()
-          && sel->is_scala_group_by() && !sel->has_having()
+          && !sel->has_having() && !sel->has_for_update()
           && !sel->has_order_by() && !sel->has_window_function()
           && !sel->has_distinct() && !sel->is_set_stmt()
-          && 1 == sel->get_select_item_size() && 1 == sel->get_aggr_item_size()) {
-        const ObAggFunRawExpr *agg = sel->get_aggr_items().at(0);
-        if (nullptr != agg && T_FUN_COUNT == agg->get_expr_type()
-            && 0 == agg->get_param_count()
-            && sel->get_select_item(0).expr_ == agg) {
+          && 1 == sel->get_select_item_size()) {
+        bool membership_only = false;
+        if (sel->is_scala_group_by() && 1 == sel->get_aggr_item_size()) {
+          const ObAggFunRawExpr *agg = sel->get_aggr_items().at(0);
+          membership_only = nullptr != agg && T_FUN_COUNT == agg->get_expr_type()
+              && 0 == agg->get_param_count() && sel->get_select_item(0).expr_ == agg;
+        } else if (!sel->has_group_by() && sel->has_limit()
+                   && nullptr == sel->get_limit_percent_expr() && !sel->is_fetch_with_ties()
+                   && nullptr != sel->get_select_item(0).expr_
+                   && sel->get_select_item(0).expr_->is_const_expr()) {
+          membership_only = true;
+        }
+        if (membership_only) {
           tr_info.need_calc_relevance_ = false;
           tr_info.pushdown_match_filter_ = nullptr;
         }

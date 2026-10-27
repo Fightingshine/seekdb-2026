@@ -1,0 +1,97 @@
+# IK pooled-node lifetime, ambiguity, quantifier and segment boundaries.
+--result_format 4
+SET NAMES utf8mb4;
+--disable_warnings
+DROP DATABASE IF EXISTS fts_s12_node_pool;
+--enable_warnings
+CREATE DATABASE fts_s12_node_pool;
+USE fts_s12_node_pool;
+SELECT 0 AS case_id,TOKENIZE('研究生命起源 南京市长江大桥 中华人民共和国','ik','[{"output":"all"},{"additional_args":[{"ik_mode":"smart"}]}]');
+SELECT 0 AS case_id,TOKENIZE('研究生命起源 南京市长江大桥 中华人民共和国','ik','[{"output":"all"},{"additional_args":[{"ik_mode":"max_word"}]}]');
+SELECT 1 AS case_id,TOKENIZE('三百二十一公斤 123万元 二十多个 三千米 12个','ik','[{"output":"all"},{"additional_args":[{"ik_mode":"smart"}]}]');
+SELECT 1 AS case_id,TOKENIZE('三百二十一公斤 123万元 二十多个 三千米 12个','ik','[{"output":"all"},{"additional_args":[{"ik_mode":"max_word"}]}]');
+SELECT 2 AS case_id,TOKENIZE('一二三四五六七八九十百千万亿两〇零壹贰叁肆伍陆柒捌玖拾佰仟萬億','ik','[{"output":"all"},{"additional_args":[{"ik_mode":"smart"}]}]');
+SELECT 2 AS case_id,TOKENIZE('一二三四五六七八九十百千万亿两〇零壹贰叁肆伍陆柒捌玖拾佰仟萬億','ik','[{"output":"all"},{"additional_args":[{"ik_mode":"max_word"}]}]');
+SELECT 3 AS case_id,TOKENIZE('中国人民银行 行长 重庆银行 长春市长春药店','ik','[{"output":"all"},{"additional_args":[{"ik_mode":"smart"}]}]');
+SELECT 3 AS case_id,TOKENIZE('中国人民银行 行长 重庆银行 长春市长春药店','ik','[{"output":"all"},{"additional_args":[{"ik_mode":"max_word"}]}]');
+SELECT 4 AS case_id,TOKENIZE('𠀀𠮷🙂 全角１２３ ＡＢＣ 2.5公斤','ik','[{"output":"all"},{"additional_args":[{"ik_mode":"smart"}]}]');
+SELECT 4 AS case_id,TOKENIZE('𠀀𠮷🙂 全角１２３ ＡＢＣ 2.5公斤','ik','[{"output":"all"},{"additional_args":[{"ik_mode":"max_word"}]}]');
+SELECT 5 AS case_id,TOKENIZE('数据库全文索引OceanBase2026','ik','[{"output":"all"},{"additional_args":[{"ik_mode":"smart"}]}]');
+SELECT 5 AS case_id,TOKENIZE('数据库全文索引OceanBase2026','ik','[{"output":"all"},{"additional_args":[{"ik_mode":"max_word"}]}]');
+--disable_query_log
+SET @short='三个苹果 database';
+SET @long=CONCAT(REPEAT('中华人民共和国 123公斤 数据库全文索引 ',15),'最后');
+SELECT 15 AS repeats,'smart' AS mode,MD5(TOKENIZE(@long,'ik','[{"output":"all"},{"additional_args":[{"ik_mode":"smart"}]}]'));
+SELECT TOKENIZE(@short,'ik','[{"output":"all"}]');
+SELECT 15 AS repeats,'max_word' AS mode,MD5(TOKENIZE(@long,'ik','[{"output":"all"},{"additional_args":[{"ik_mode":"max_word"}]}]'));
+SELECT TOKENIZE(@short,'ik','[{"output":"all"}]');
+SET @long=CONCAT(REPEAT('中华人民共和国 123公斤 数据库全文索引 ',16),'最后');
+SELECT 16 AS repeats,'smart' AS mode,MD5(TOKENIZE(@long,'ik','[{"output":"all"},{"additional_args":[{"ik_mode":"smart"}]}]'));
+SELECT TOKENIZE(@short,'ik','[{"output":"all"}]');
+SELECT 16 AS repeats,'max_word' AS mode,MD5(TOKENIZE(@long,'ik','[{"output":"all"},{"additional_args":[{"ik_mode":"max_word"}]}]'));
+SELECT TOKENIZE(@short,'ik','[{"output":"all"}]');
+SET @long=CONCAT(REPEAT('中华人民共和国 123公斤 数据库全文索引 ',17),'最后');
+SELECT 17 AS repeats,'smart' AS mode,MD5(TOKENIZE(@long,'ik','[{"output":"all"},{"additional_args":[{"ik_mode":"smart"}]}]'));
+SELECT TOKENIZE(@short,'ik','[{"output":"all"}]');
+SELECT 17 AS repeats,'max_word' AS mode,MD5(TOKENIZE(@long,'ik','[{"output":"all"},{"additional_args":[{"ik_mode":"max_word"}]}]'));
+SELECT TOKENIZE(@short,'ik','[{"output":"all"}]');
+SET @long=CONCAT(REPEAT('中华人民共和国 123公斤 数据库全文索引 ',31),'最后');
+--error 0,1210
+SELECT 31 AS repeats,'smart' AS mode,MD5(TOKENIZE(@long,'ik','[{"output":"all"},{"additional_args":[{"ik_mode":"smart"}]}]'));
+SELECT TOKENIZE(@short,'ik','[{"output":"all"}]');
+--error 0,1210
+SELECT 31 AS repeats,'max_word' AS mode,MD5(TOKENIZE(@long,'ik','[{"output":"all"},{"additional_args":[{"ik_mode":"max_word"}]}]'));
+SELECT TOKENIZE(@short,'ik','[{"output":"all"}]');
+SET @long=CONCAT(REPEAT('中华人民共和国 123公斤 数据库全文索引 ',32),'最后');
+--error 0,1210
+SELECT 32 AS repeats,'smart' AS mode,MD5(TOKENIZE(@long,'ik','[{"output":"all"},{"additional_args":[{"ik_mode":"smart"}]}]'));
+SELECT TOKENIZE(@short,'ik','[{"output":"all"}]');
+--error 0,1210
+SELECT 32 AS repeats,'max_word' AS mode,MD5(TOKENIZE(@long,'ik','[{"output":"all"},{"additional_args":[{"ik_mode":"max_word"}]}]'));
+SELECT TOKENIZE(@short,'ik','[{"output":"all"}]');
+SET @long=CONCAT(REPEAT('中华人民共和国 123公斤 数据库全文索引 ',33),'最后');
+--error 0,1210
+SELECT 33 AS repeats,'smart' AS mode,MD5(TOKENIZE(@long,'ik','[{"output":"all"},{"additional_args":[{"ik_mode":"smart"}]}]'));
+SELECT TOKENIZE(@short,'ik','[{"output":"all"}]');
+--error 0,1210
+SELECT 33 AS repeats,'max_word' AS mode,MD5(TOKENIZE(@long,'ik','[{"output":"all"},{"additional_args":[{"ik_mode":"max_word"}]}]'));
+SELECT TOKENIZE(@short,'ik','[{"output":"all"}]');
+SET @long=CONCAT(REPEAT('中华人民共和国 123公斤 数据库全文索引 ',1023),'最后');
+--error 0,1210
+SELECT 1023 AS repeats,'smart' AS mode,MD5(TOKENIZE(@long,'ik','[{"output":"all"},{"additional_args":[{"ik_mode":"smart"}]}]'));
+SELECT TOKENIZE(@short,'ik','[{"output":"all"}]');
+--error 0,1210
+SELECT 1023 AS repeats,'max_word' AS mode,MD5(TOKENIZE(@long,'ik','[{"output":"all"},{"additional_args":[{"ik_mode":"max_word"}]}]'));
+SELECT TOKENIZE(@short,'ik','[{"output":"all"}]');
+SET @long=CONCAT(REPEAT('中华人民共和国 123公斤 数据库全文索引 ',1024),'最后');
+--error 0,1210
+SELECT 1024 AS repeats,'smart' AS mode,MD5(TOKENIZE(@long,'ik','[{"output":"all"},{"additional_args":[{"ik_mode":"smart"}]}]'));
+SELECT TOKENIZE(@short,'ik','[{"output":"all"}]');
+--error 0,1210
+SELECT 1024 AS repeats,'max_word' AS mode,MD5(TOKENIZE(@long,'ik','[{"output":"all"},{"additional_args":[{"ik_mode":"max_word"}]}]'));
+SELECT TOKENIZE(@short,'ik','[{"output":"all"}]');
+SET @long=CONCAT(REPEAT('中华人民共和国 123公斤 数据库全文索引 ',1025),'最后');
+--error 0,1210
+SELECT 1025 AS repeats,'smart' AS mode,MD5(TOKENIZE(@long,'ik','[{"output":"all"},{"additional_args":[{"ik_mode":"smart"}]}]'));
+SELECT TOKENIZE(@short,'ik','[{"output":"all"}]');
+--error 0,1210
+SELECT 1025 AS repeats,'max_word' AS mode,MD5(TOKENIZE(@long,'ik','[{"output":"all"},{"additional_args":[{"ik_mode":"max_word"}]}]'));
+SELECT TOKENIZE(@short,'ik','[{"output":"all"}]');
+SET @long=CONCAT(REPEAT('中华人民共和国 123公斤 数据库全文索引 ',10000),'最后');
+--error 0,1210
+SELECT 10000 AS repeats,'smart' AS mode,MD5(TOKENIZE(@long,'ik','[{"output":"all"},{"additional_args":[{"ik_mode":"smart"}]}]'));
+SELECT TOKENIZE(@short,'ik','[{"output":"all"}]');
+--error 0,1210
+SELECT 10000 AS repeats,'max_word' AS mode,MD5(TOKENIZE(@long,'ik','[{"output":"all"},{"additional_args":[{"ik_mode":"max_word"}]}]'));
+SELECT TOKENIZE(@short,'ik','[{"output":"all"}]');
+--enable_query_log
+--disable_query_log
+SET @long=REPEAT('数据库 database 分词器 123中文。 ',180);
+--enable_query_log
+CREATE TABLE docs(id BIGINT PRIMARY KEY,body LONGTEXT);
+INSERT INTO docs VALUES (1,@short),(2,@long),(3,NULL),(4,''),(5,'研究生命起源 南京市长江大桥');
+ALTER TABLE docs ADD FULLTEXT INDEX ft(body) WITH PARSER ik;
+SELECT id,MATCH(body) AGAINST('数据库 最后 三个') AS score FROM docs WHERE MATCH(body) AGAINST('数据库 最后 三个') ORDER BY id;
+UPDATE docs SET body='三个苹果' WHERE id=2;
+SELECT id FROM docs WHERE MATCH(body) AGAINST('最后') ORDER BY id;
+DROP DATABASE fts_s12_node_pool;

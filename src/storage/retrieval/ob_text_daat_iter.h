@@ -37,7 +37,7 @@ struct ObTextDaaTParam
   ObTextDaaTParam()
     : dim_iters_(nullptr), base_param_(nullptr), allocator_(nullptr), relevance_collector_(nullptr),
       bm25_param_est_ctx_(), mode_flag_(sql::ObMatchAgainstMode::NATURAL_LANGUAGE_MODE),
-      function_lookup_mode_(false) {}
+      function_lookup_mode_(false), allow_id_merge_(false) {}
   ~ObTextDaaTParam() {}
   TO_STRING_KV(K_(base_param), KP_(dim_iters), K_(bm25_param_est_ctx),  K_(mode_flag), K_(function_lookup_mode));
   ObIArray<ObISRDaaTDimIter *> *dim_iters_;
@@ -47,6 +47,7 @@ struct ObTextDaaTParam
   ObBM25ParamEstCtx bm25_param_est_ctx_;
   sql::ObMatchAgainstMode mode_flag_;
   bool function_lookup_mode_;
+  bool allow_id_merge_;
 };
 
 class ObTextDaaTIter final : public ObSRDaaTIterImpl
@@ -55,8 +56,10 @@ public:
   ObTextDaaTIter() : ObSRDaaTIterImpl(),
       bm25_param_estimator_(),
       mode_flag_(sql::ObMatchAgainstMode::NATURAL_LANGUAGE_MODE),
-      function_lookup_mode_(false) {}
+      function_lookup_mode_(false), id_merge_enabled_(false),
+      id_cmp_(nullptr), id_cursors_() {}
   virtual ~ObTextDaaTIter() { reset(); }
+  virtual int get_next_rows(const int64_t capacity, int64_t &count) override;
 
   int init(const ObTextDaaTParam &param);
   virtual void reuse(const bool switch_tablet = false) override;
@@ -64,9 +67,24 @@ public:
 protected:
   virtual int pre_process() override;
 protected:
+  // Bound the linear selection cost; larger queries retain the heap path.
+  static const int64_t MAX_ID_MERGE_DIMS = 8;
+  struct IdCursor
+  {
+    IdCursor() : ids_(nullptr), pos_(0), count_(0), ended_(false) {}
+    const ObDocIdExt *ids_;
+    int64_t pos_;
+    int64_t count_;
+    bool ended_;
+  };
+  int merge_docids(const int64_t capacity, int64_t &count);
+  void reuse_id_cursors();
   ObBM25ParamEstimator bm25_param_estimator_;
   sql::ObMatchAgainstMode mode_flag_;
   bool function_lookup_mode_;
+  bool id_merge_enabled_;
+  common::ObDatumCmpFuncType id_cmp_;
+  IdCursor id_cursors_[MAX_ID_MERGE_DIMS];
 private:
   DISALLOW_COPY_AND_ASSIGN(ObTextDaaTIter);
 };

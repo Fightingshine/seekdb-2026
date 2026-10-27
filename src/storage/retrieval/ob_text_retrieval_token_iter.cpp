@@ -544,6 +544,26 @@ int ObTextRetrievalDaaTTokenIter::save_docids()
   return ret;
 }
 
+int ObTextRetrievalDaaTTokenIter::next_docid_batch(const ObDocIdExt *&ids, int64_t &count)
+{
+  int ret = OB_SUCCESS;
+  ids = nullptr;
+  count = 0;
+  if (IS_NOT_INIT) {
+    ret = OB_NOT_INIT;
+  } else if (OB_NOT_NULL(relevance_expr_)) {
+    ret = OB_ERR_UNEXPECTED;
+  } else if (OB_FAIL(get_next_row())) {
+  } else if (OB_UNLIKELY(cur_idx_ < 0 || cur_idx_ >= count_)) {
+    ret = OB_ERR_UNEXPECTED;
+  } else {
+    ids = doc_id_.get_data() + cur_idx_;
+    count = count_ - cur_idx_;
+    cur_idx_ = count_ - 1;
+  }
+  return ret;
+}
+
 int ObTextRetrievalDaaTTokenIter::get_next_batch(const int64_t capacity, int64_t &count)
 {
   return OB_NOT_IMPLEMENT;

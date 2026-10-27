@@ -1,0 +1,72 @@
+# Build ordering, tokenizer configuration lifetime and count-only LIMIT semantics.
+--result_format 4
+SET NAMES utf8mb4;
+--disable_warnings
+DROP DATABASE IF EXISTS fts_s12_pipeline;
+--enable_warnings
+CREATE DATABASE fts_s12_pipeline;
+USE fts_s12_pipeline;
+CREATE TABLE docs(id BIGINT PRIMARY KEY, nullable_id BIGINT, body LONGTEXT COLLATE utf8mb4_general_ci);
+INSERT INTO docs VALUES (1,NULL,'database audit'),(2,2,'DATABASE database performance'),
+ (3,NULL,'数据库全文索引 tokenizer'),(4,4,'数据库 database'),(5,NULL,''),(6,6,NULL),
+ (7,7,'café CAFÉ Straße ＡＢＣ'),(8,8,'database database database audit');
+INSERT INTO docs SELECT id+10,nullable_id,body FROM docs;
+INSERT INTO docs SELECT id+20,nullable_id,body FROM docs;
+ALTER TABLE docs ADD FULLTEXT INDEX ft(body) WITH PARSER ik;
+SELECT id,ROUND(MATCH(body) AGAINST('database 数据库'),8) FROM docs
+ WHERE MATCH(body) AGAINST('database 数据库') ORDER BY id;
+SELECT COUNT(*) FROM (SELECT id FROM docs WHERE MATCH(body) AGAINST('database 数据库') LIMIT 0) v;
+SELECT COUNT(*) FROM (SELECT id FROM docs WHERE MATCH(body) AGAINST('database 数据库') LIMIT 3) v;
+SELECT COUNT(*) FROM (SELECT id FROM docs WHERE MATCH(body) AGAINST('database 数据库') LIMIT 3 OFFSET 2) v;
+SELECT COUNT(*) FROM (SELECT id FROM docs WHERE MATCH(body) AGAINST('database 数据库') LIMIT 3 OFFSET 100) v;
+SELECT COUNT(*) FROM (SELECT id FROM docs WHERE MATCH(body) AGAINST('absentword') LIMIT 3) v;
+SELECT COUNT(*) FROM (SELECT id FROM docs WHERE MATCH(body) AGAINST('') LIMIT 3) v;
+SELECT COUNT(*) FROM (SELECT id FROM docs WHERE MATCH(body) AGAINST(NULL) LIMIT 3) v;
+SELECT COUNT(*) FROM (SELECT id FROM docs WHERE MATCH(body) AGAINST('database')>0.1 LIMIT 3) v;
+SELECT COUNT(*) FROM (SELECT id FROM docs WHERE MATCH(body) AGAINST('+database +audit' IN BOOLEAN MODE) LIMIT 3) v;
+SELECT COUNT(*) FROM (SELECT id FROM docs WHERE MATCH(body) AGAINST('database') AND id>10 LIMIT 3) v;
+SELECT COUNT(*) FROM (SELECT id FROM docs WHERE MATCH(body) AGAINST('database') ORDER BY id LIMIT 3) v;
+SELECT COUNT(nullable_id) FROM (SELECT nullable_id FROM docs WHERE MATCH(body) AGAINST('database') LIMIT 6) v;
+SELECT SUM(id) FROM (SELECT id FROM docs WHERE MATCH(body) AGAINST('database') LIMIT 6) v;
+SELECT id FROM docs WHERE MATCH(body) AGAINST('database') LIMIT 6;
+SELECT id,ROUND(MATCH(body) AGAINST('database'),8) AS score FROM docs
+ WHERE MATCH(body) AGAINST('database') ORDER BY score DESC,id LIMIT 6;
+SELECT COUNT(*),SUM(id) FROM (SELECT id FROM docs WHERE MATCH(body) AGAINST('database') LIMIT 6) v;
+PREPARE limited_count FROM 'SELECT COUNT(*) FROM (SELECT id FROM docs WHERE MATCH(body) AGAINST(?) LIMIT ? OFFSET ?) v';
+SET @term='database',@n=3,@off=2;
+EXECUTE limited_count USING @term,@n,@off;
+SET @term='absentword',@n=100,@off=0;
+EXECUTE limited_count USING @term,@n,@off;
+SET @term=NULL,@n=3,@off=0;
+EXECUTE limited_count USING @term,@n,@off;
+DEALLOCATE PREPARE limited_count;
+CREATE TABLE heap_docs(id BIGINT, body LONGTEXT COLLATE utf8mb4_bin) ORGANIZATION=HEAP;
+INSERT INTO heap_docs SELECT id,body FROM docs;
+ALTER TABLE heap_docs ADD FULLTEXT INDEX ft(body) WITH PARSER beng;
+SELECT COUNT(*) FROM (SELECT id FROM heap_docs WHERE MATCH(body) AGAINST('database audit') LIMIT 5 OFFSET 2) v;
+SELECT id FROM heap_docs WHERE MATCH(body) AGAINST('database audit') ORDER BY id;
+UPDATE docs SET body='other music' WHERE id=1;
+DELETE FROM docs WHERE id=2;
+SELECT COUNT(*) FROM (SELECT id FROM docs WHERE MATCH(body) AGAINST('database') LIMIT 100) v;
+SELECT TOKENIZE('数据库 database DATABASE','ik');
+SELECT TOKENIZE('数据库 database DATABASE','beng');
+SELECT TOKENIZE('数据库 database DATABASE','space');
+SELECT TOKENIZE('数据库 database DATABASE','ngram');
+SELECT TOKENIZE('数据库 database DATABASE','ik');
+SELECT TOKENIZE(CAST(NULL AS CHAR CHARACTER SET utf8mb4),'ik');
+SELECT TOKENIZE('','beng');
+PREPARE tokenize_config FROM 'SELECT TOKENIZE(?, ?, ?)';
+SET @text='中华人民共和国 database DATABASE',@parser='ik',@props='[{"output":"all"}]';
+EXECUTE tokenize_config USING @text,@parser,@props;
+SET @props='[{"output":"all"},{"additional_args":[{"ik_mode":"max_word"}]}]';
+EXECUTE tokenize_config USING @text,@parser,@props;
+SET @parser='beng',@props='[{"output":"default"}]';
+EXECUTE tokenize_config USING @text,@parser,@props;
+SET @parser='ngram',@props='[{"output":"all"},{"additional_args":[{"ngram_token_size":1}]}]';
+EXECUTE tokenize_config USING @text,@parser,@props;
+SET @props='[{"output":"all"},{"additional_args":[{"ngram_token_size":2}]}]';
+EXECUTE tokenize_config USING @text,@parser,@props;
+SET @parser='ik',@props='[{"output":"all"}]';
+EXECUTE tokenize_config USING @text,@parser,@props;
+DEALLOCATE PREPARE tokenize_config;
+DROP DATABASE fts_s12_pipeline;
