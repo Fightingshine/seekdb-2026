@@ -1833,6 +1833,7 @@ int ObDMLResolver::resolve_basic_column_item(const TableItem &table_item,
                                              ObDMLStmt *stmt /* = NULL */)
 {
   int ret = OB_SUCCESS;
+  const bool ai_user_reference = !include_hidden;
   ObColumnRefRawExpr *col_expr = NULL;
   ObSchemaGetterGuard *schema_guard = NULL;
   ColumnItem column_item;
@@ -1879,6 +1880,7 @@ int ObDMLResolver::resolve_basic_column_item(const TableItem &table_item,
         }
       }
     }
+    if (session_info_->is_inner() || session_info_->ai_column_access_mode() != 0) include_hidden = true;
     if (OB_FAIL(ret)) {
       //do nothing
     } else if (OB_FAIL(schema_checker_->get_table_schema( tid, table_schema))) {
@@ -1957,6 +1959,23 @@ int ObDMLResolver::resolve_basic_column_item(const TableItem &table_item,
       } else if (OB_FAIL(col_expr->pull_relation_id())) {
       } else {
         col_item = stmt->get_column_item(stmt->get_column_size() - 1);
+      }
+    }
+  }
+  if (OB_SUCC(ret) && ai_user_reference && col_item && params_.query_ctx_
+      && !session_info_->is_inner() && session_info_->ai_column_access_mode()==0) {
+    const ObTableSchema *ai_table=nullptr;
+    if (OB_FAIL(schema_checker_->get_table_schema(table_item.ref_id_,ai_table))) {
+    } else if (ai_table) {
+      auto *column=ai_table->get_column_schema(col_item->column_id_);
+      if (column && column->is_ai_column()) {
+        auto &refs=params_.query_ctx_->ai_column_strict_refs_;
+        bool found=false;
+        for(int64_t i=0;i+1<refs.count();i+=2) if(refs.at(i)==table_item.ref_id_&&refs.at(i+1)==col_item->column_id_)found=true;
+        if(!found) {
+          if(OB_FAIL(refs.push_back(table_item.ref_id_))) {
+          } else ret=refs.push_back(col_item->column_id_);
+        }
       }
     }
   }

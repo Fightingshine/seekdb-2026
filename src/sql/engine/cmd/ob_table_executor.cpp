@@ -15,6 +15,7 @@
  */
 
 #define USING_LOG_PREFIX SQL_ENG
+#include "sql/engine/dml/ai_column.h"
 #include "config_bridge.h"
 #include "common/ob_timeout_ctx.h"
 #include "lib/stat/ob_diagnostic_info_guard.h"
@@ -753,6 +754,9 @@ int ObAlterTableExecutor::alter_table_exchange_partition_rpc(obcall::ObExchangeP
 
 int ObAlterTableExecutor::execute(ObExecContext &ctx, ObAlterTableStmt &stmt)
 {
+  if (!stmt.ai_retry_column_.empty()) {
+    return AiColumnDml::retry(ctx,stmt.get_alter_table_arg().alter_table_schema_.get_table_id(),stmt.ai_retry_column_,stmt.ai_retry_predicate_);
+  }
   int ret = OB_SUCCESS;
   ObSqlExecutorCtx *task_exec_ctx = NULL;
   obcall::ObAlterTableArg &alter_table_arg = stmt.get_alter_table_arg();
@@ -865,6 +869,15 @@ int ObAlterTableExecutor::execute(ObExecContext &ctx, ObAlterTableStmt &stmt)
             res.task_id_, res.ddl_need_retry_at_executor_, my_session,
             *ctx.get_query_runtime_environment(), ctx.local_command_service(), is_support_cancel))) {
         }
+      }
+    }
+    if(OB_SUCC(ret)) {
+      bool refreshed=false;
+      auto &changes=alter_table_arg.alter_table_schema_;
+      for(auto it=changes.column_begin();OB_SUCC(ret)&&it!=changes.column_end();++it) {
+        if(!(*it)->is_ai_column())continue;
+        if(!refreshed) {ret=refresh_schema_for_table();refreshed=OB_SUCC(ret);}
+        if(OB_SUCC(ret))ret=AiColumnDml::retry(ctx,changes.get_table_id(),(*it)->get_column_name_str(),ObString());
       }
     }
     char table_info_buffer[256];

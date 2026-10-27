@@ -15,6 +15,7 @@
  */
 
 #define USING_LOG_PREFIX SQL_ENG
+#include "sql/engine/dml/ai_column.h"
 #include "config_bridge.h"
 #include "sql/engine/dml/ob_dml_service.h"
 #include "sql/engine/expr/ob_datum_cast.h"
@@ -632,6 +633,7 @@ int ObDMLService::process_insert_row(const ObInsCtDef &ins_ctdef,
     }
 
   }
+  if (OB_SUCC(ret) && !is_skipped) ret = AiColumnDml::before_row(ins_ctdef, dml_op, 1);
   return ret;
 }
 
@@ -734,6 +736,7 @@ int ObDMLService::process_delete_row(const ObDelCtDef &del_ctdef,
                "old_row", ROWEXPR2STR(dml_op.get_eval_ctx(), del_ctdef.old_row_));
   }
 
+  if (OB_SUCC(ret) && !is_skipped) ret = AiColumnDml::before_row(del_ctdef, dml_op, 3);
   return ret;
 }
 
@@ -791,6 +794,7 @@ int ObDMLService::process_update_row(const ObUpdCtDef &upd_ctdef,
           dml_op.get_eval_ctx(), upd_ctdef.trig_ctdef_, upd_rtdef.trig_rtdef_))) {
       } else if (OB_FAIL(TriggerHandle::do_handle_before_row(
           dml_op, upd_ctdef.das_base_ctdef_, upd_ctdef.trig_ctdef_, upd_rtdef.trig_rtdef_))) {
+      } else if(OB_FAIL(AiColumnDml::before_row(upd_ctdef,dml_op,2))) {
       }
       if (OB_FAIL(ret)) {
       } else if (OB_FAIL(check_row_null(upd_ctdef.new_row_,
@@ -1250,6 +1254,7 @@ int ObDMLService::init_trigger_for_insert(
   } else {
     append(clear_exprs, ins_ctdef.trig_ctdef_.new_row_exprs_);
   }
+  if(OB_SUCC(ret) && ins_ctdef.has_ai_columns_)ret=append(clear_exprs,ins_ctdef.new_row_);
   return ret;
 }
 
@@ -1458,6 +1463,13 @@ int ObDMLService::init_trigger_for_update(
     }
     if (OB_SUCC(ret)) {
       append(clear_exprs, new_exprs);
+    }
+  }
+  if(OB_SUCC(ret) && upd_ctdef.has_ai_columns_) {
+    for(int64_t i=0;OB_SUCC(ret)&&i<upd_ctdef.new_row_.count();++i) {
+      if(i>=upd_ctdef.old_row_.count() || upd_ctdef.new_row_.at(i)!=upd_ctdef.old_row_.at(i)) {
+        ret=clear_exprs.push_back(upd_ctdef.new_row_.at(i));
+      }
     }
   }
   return ret;
@@ -2154,6 +2166,7 @@ int ObDMLService::handle_after_processing_multi_row(ObDMLModifyRowsList *dml_mod
         if (OB_NOT_NULL(modify_row.full_row_) && OB_FAIL(modify_row.full_row_->to_expr(modify_row.dml_ctdef_->full_row_, op.get_eval_ctx()))) {
         } else if (OB_NOT_NULL(modify_row.old_row_) && OB_FAIL(modify_row.old_row_->to_expr(dml_ctdef.old_row_, op.get_eval_ctx()))) {
         } else if (OB_NOT_NULL(modify_row.new_row_) && OB_FAIL(modify_row.new_row_->to_expr(dml_ctdef.new_row_, op.get_eval_ctx()))) {
+        } else if(dml_ctdef.has_ai_columns_ && OB_FAIL(AiColumnDml::before_row(dml_ctdef,op,dml_event==t_insert?1:(dml_event==t_update?2:3),true))) {
         } else if (op.need_foreign_key_checks()) {
           if (t_update == dml_event && !reinterpret_cast<ObUpdRtDef &>(dml_rtdef).is_row_changed_) {
           } else {
@@ -2216,6 +2229,9 @@ int ObDMLService::handle_after_processing_single_row(ObDMLModifyRowNode &modify_
         }
       } else if (OB_FAIL(ForeignKeyHandle::do_handle(op, dml_ctdef, dml_rtdef))) {
       }
+    }
+    if(OB_SUCC(ret) && dml_ctdef.has_ai_columns_) {
+      ret=AiColumnDml::before_row(dml_ctdef,op,dml_event==t_insert?1:(dml_event==t_update?2:3),true);
     }
     if (OB_SUCC(ret) && OB_FAIL(TriggerHandle::do_handle_after_row(op, dml_ctdef.trig_ctdef_, dml_rtdef.trig_rtdef_, dml_event))) {
     }

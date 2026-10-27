@@ -61,6 +61,9 @@ int ObAiService::init()
 
 void ObAiService::destroy()
 {
+  worker_.stop();
+  worker_.wait();
+  worker_.destroy();
   is_inited_ = false;
 }
 

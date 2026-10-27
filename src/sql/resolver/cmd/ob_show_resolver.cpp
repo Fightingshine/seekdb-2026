@@ -395,7 +395,12 @@ int ObShowResolver::resolve(const ParseNode &parse_tree)
                */
               bool is_full = (1 == ((parse_tree.children_[0]->value_)&1));
               bool is_extended = (1 == (((parse_tree.children_[0]->value_)>>1)&1));
-              if (OB_UNLIKELY(((parse_tree.children_[0]->value_)>>2) != 0)) {
+              if(parse_tree.children_[0]->value_==4) {
+                ObSqlString ai_sql;
+                show_resv_ctx.like_column_=ObString("Field");
+                if(OB_FAIL(ai_sql.append_fmt("SELECT column_name AS `Field`, normalized_expr AS `Expression`, 'async' AS `Sync_mode`, max_retries AS `Max_retries`, JSON_EXTRACT(ai_column_info,'$.dependencies') AS `Dependencies` FROM oceanbase.__all_ai_column WHERE table_id=%lu ORDER BY column_id",show_table_id))) {
+                } else ret=ob_write_string(*allocator_,ai_sql.string(),select_sql);
+              } else if (OB_UNLIKELY(((parse_tree.children_[0]->value_)>>2) != 0)) {
                 ret = OB_ERR_UNEXPECTED;
               } else if (is_full) {
                 if (is_extended) {

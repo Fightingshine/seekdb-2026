@@ -1360,6 +1360,11 @@ int ObAIFuncModel::call_completion(ObString &prompt, ObJsonObject *config, ObStr
   ObIJsonBase *result_base = nullptr;
   ObAIFuncIComplete *complete_provider = nullptr;
   ObString prompt_str;
+  if(config) {
+    auto *system=config->get_value("system_prompt");
+    if(system && system->json_type()==ObJsonNodeType::J_STRING)prompt_str.assign_ptr(const_cast<char *>(system->get_data()),system->get_data_length());
+    else if(system) return OB_INVALID_ARGUMENT;
+  }
   ObString result_str;
   ObAIFuncClient client;
   ObString unencrypted_access_key;
@@ -1371,6 +1376,7 @@ int ObAIFuncModel::call_completion(ObString &prompt, ObJsonObject *config, ObStr
   } else if (OB_FAIL(endpoint_info_.get_unencrypted_access_key(*allocator_, unencrypted_access_key))) {
   } else if (OB_FAIL(complete_provider->get_header(*allocator_, unencrypted_access_key, headers))) {
   } else if (OB_FAIL(complete_provider->get_body(*allocator_, request_model_name, prompt_str, prompt, config, body))) {
+  } else if (config && config->get_value("system_prompt") && OB_FAIL(body->remove(ObString("system_prompt")))) {
   } else if (OB_FAIL(client.send_post(*allocator_, endpoint_info_.get_url(), headers, body, response))) {
   } else if (OB_FAIL(complete_provider->parse_output(*allocator_, response, result_base))) {
   } else if (OB_ISNULL(result_base) || result_base->json_type() != ObJsonNodeType::J_STRING

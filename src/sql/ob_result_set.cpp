@@ -15,6 +15,7 @@
  */
 
 #define USING_LOG_PREFIX SQL
+#include "sql/engine/dml/ai_column.h"
 #include "ob_result_set.h"
 #include "data_plane/transaction/ob_tx_desc_access.h"
 #include "share/rc/ob_server_runtime.h"
@@ -463,6 +464,12 @@ OB_INLINE int ObResultSet::do_open_plan(ObExecContext &ctx)
   if (OB_FAIL(ret)) {
   } else if (OB_FAIL(start_stmt())) {
   } else {
+    if(stmt_type_!=stmt::T_EXPLAIN) {
+      const auto &refs=physical_plan_->ai_column_strict_refs_;
+      for(int64_t i=0;OB_SUCC(ret)&&i+1<refs.count();i+=2) {
+        ret=AiColumnDml::check_strict(my_session_,refs.at(i),refs.at(i+1));
+      }
+    }
     /* Set exec_result_ to the executor's runtime environment for returning data */
     /* execute plan,
      * For local and distributed plans, all jobs except RootJob finish before execute_plan returns.

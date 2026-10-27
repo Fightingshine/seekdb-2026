@@ -15,6 +15,7 @@
  */
 
 #define USING_LOG_PREFIX SQL_CG
+#include "sql/engine/dml/ai_column.h"
 #include "ob_dml_cg_service.h"
 #include "sql/code_generator/ob_static_engine_cg.h"
 #include "sql/engine/ob_physical_plan.h"
@@ -2093,6 +2094,11 @@ int ObDmlCgService::generate_dml_base_ctdef(ObLogicalOperator &op,
                                             ObIArray<ObRawExpr*> &new_row)
 {
   int ret = OB_SUCCESS;
+  if(index_dml_info.is_primary_index_) {
+    const ObTableSchema *ai_table=nullptr;
+    if(OB_FAIL(cg_.opt_ctx_->get_schema_guard()->get_table_schema(index_dml_info.ref_table_id_,ai_table)))return ret;
+    if(ai_table)dml_base_ctdef.has_ai_columns_=AiColumnSchema::has_ai_columns(*ai_table);
+  }
   dml_base_ctdef.is_primary_index_ = index_dml_info.is_primary_index_;
   dml_base_ctdef.is_vec_hnsw_index_vid_opt_ = index_dml_info.is_vec_hnsw_index_vid_opt_;
   dml_base_ctdef.column_ids_.set_capacity(index_dml_info.column_exprs_.count());

@@ -34,6 +34,7 @@ namespace sql
 
 ObPhysicalPlan::ObPhysicalPlan(MemoryContext &mem_context /* = CURRENT_CONTEXT */)
   : ObPlanCacheObject(ObLibCacheNameSpace::NS_CRSR, mem_context),
+    ai_column_strict_refs_(allocator_),
     phy_hint_(),
     root_op_spec_(NULL),
     param_count_(0),
@@ -122,6 +123,7 @@ ObPhysicalPlan::~ObPhysicalPlan()
 
 void ObPhysicalPlan::reset()
 {
+  ai_column_strict_refs_.reset();
   ObPlanCacheObject::reset();
   phy_hint_.reset();
   root_op_spec_ = NULL;
@@ -649,7 +651,7 @@ OB_SERIALIZE_MEMBER(ObPhysicalPlan,
                     need_switch_to_table_lock_worker_,
                     data_complement_gen_doc_id_,
                     px_parallel_rule_,
-                    px_worker_share_plan_enabled_);
+                    px_worker_share_plan_enabled_, ai_column_strict_refs_);
 
 int ObPhysicalPlan::set_table_locations(const ObTablePartitionInfoArray &infos,
                                         ObSchemaGetterGuard &schema_guard)
@@ -917,6 +919,9 @@ void ObPhysicalPlan::calc_whether_need_trans()
   if (!bool_ret && contain_pl_udf_or_trigger() && udf_has_dml_stmt() && stmt::T_EXPLAIN != stmt_type_) {
     bool_ret = true;
   }
+  // Keep strict checks in the statement's transaction even if optimization
+  // removes its table scan (for example WHERE 1=0 or an empty subquery).
+  if(stmt::T_EXPLAIN!=stmt_type_ && !ai_column_strict_refs_.empty())bool_ret=true;
   is_need_trans_ = bool_ret;
 }
 

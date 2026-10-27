@@ -70,6 +70,9 @@ protected:
   int resolve_assign_columns(const ParseNode &assign_target,
                              ObIArray<ObColumnRefRawExpr *> &column_list);
 
+  int check_ai_column_target(const TableItem &item, uint64_t column_id);
+  int add_ai_column_assignments(const TableItem &item,
+      const share::schema::ObTableSchema &table, common::ObIArray<ObAssignment> &assigns);
   int resolve_additional_assignments(common::ObIArray<ObTableAssignment> &table_assigns,
                                      const ObStmtScope scope);
   int generate_wrapper_expr_for_assignemnts(common::ObIArray<ObAssignment> &assigns,

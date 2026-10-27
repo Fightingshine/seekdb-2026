@@ -18,6 +18,7 @@
 #define OCEANBASE_OBSERVER_OMT_OB_AI_SERVICE_H_
 
 #include "share/ai_service/ob_ai_service_struct.h"
+#include "sql/engine/dml/ai_column.h"
 #include "share/rc/ob_server_runtime.h"
 #include "lib/lock/ob_tc_rwlock.h"
 #include "lib/container/ob_se_array.h"
@@ -50,13 +51,14 @@ public:
   virtual ~ObAiService();
   static int server_module_init(ObAiService* &ai_service);
   int init();
-  int start() { return OB_SUCCESS; }
-  void stop() {};
-  void wait() {};
+  int start() { return worker_.start(); }
+  void stop() { worker_.stop(); };
+  void wait() { worker_.wait(); };
   void destroy();
 public:
   int get_ai_service_guard(ObAiServiceGuard &ai_service_guard);
 private:
+  sql::AiColumnWorker worker_;
   bool is_inited_;
   DISALLOW_COPY_AND_ASSIGN(ObAiService);
 };

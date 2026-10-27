@@ -342,7 +342,8 @@ all_column_def = dict(
       ('sub_data_type', 'int', 'false', '0'),
       ('skip_index_attr', 'int', 'false', '0'),
       ('lob_chunk_size', 'int', 'false', 'OB_DEFAULT_LOB_CHUNK_SIZE'),
-      ('local_session_vars', 'longtext', 'true')
+      ('local_session_vars', 'longtext', 'true'),
+      ('ai_column_info', 'longtext', 'true')
   ]
   )
 
@@ -2446,6 +2447,21 @@ all_ai_model_endpoint_def = dict(
 )
 def_table_schema(**all_ai_model_endpoint_def)
 
+
+
+def_table_schema(
+  owner='competition', table_name='__all_ai_column_task', table_id='1132',
+  table_type='SYSTEM_TABLE', gm_columns=['gmt_create', 'gmt_modified'],
+  rowkey_columns=[('table_id','int'), ('rowkey_hash','varchar:64'), ('column_id','int')],
+  is_cluster_private=False, meta_record_in_sys=False,
+  normal_columns=[
+    ('rowkey_predicate','varchar:8192','false'),
+    ('request_id','varchar:64','false'), ('definition_version','int','false'),
+    ('state','int','false','0'), ('retry_count','int','false','0'),
+    ('eligible_ts','timestamp','false'), ('lease_until','timestamp','true'),
+    ('owner','varchar:64','true'), ('request_sql','longtext','false'),
+    ('result_value','longtext','true'), ('last_error','int','true'),
+    ('max_retries','int','false','2')])
 
 all_objauth_mysql_def = dict(
     owner = 'cjl476581',
@@ -14455,3 +14471,18 @@ def_sys_index_table(
 # Agent table Index
 # End Agent table Index
 ################################################################################
+
+
+def_table_schema(
+  owner='competition', table_name='__all_ai_column', table_id='21900',
+  table_type='SYSTEM_VIEW', gm_columns=[], rowkey_columns=[], normal_columns=[],
+  view_definition="""
+    SELECT table_id, column_id, column_name, schema_version AS definition_version,
+      CAST(JSON_UNQUOTE(JSON_EXTRACT(ai_column_info, '$.max_retries')) AS SIGNED) AS max_retries,
+      CAST(JSON_UNQUOTE(JSON_EXTRACT(ai_column_info, '$.state')) AS UNSIGNED) AS state_column_id,
+      CAST(JSON_UNQUOTE(JSON_EXTRACT(ai_column_info, '$.request')) AS UNSIGNED) AS request_column_id,
+      CAST(JSON_UNQUOTE(JSON_EXTRACT(ai_column_info, '$.spec')) AS UNSIGNED) AS result_spec_column_id,
+      JSON_UNQUOTE(JSON_EXTRACT(ai_column_info, '$.expr')) AS normalized_expr,
+      ai_column_info
+    FROM oceanbase.__all_column WHERE ai_column_info IS NOT NULL AND LENGTH(ai_column_info) > 0
+  """.replace('\n',' '))

@@ -76,7 +76,8 @@ ObAIFuncClient::~ObAIFuncClient()
 int ObAIFuncClient::init(common::ObIAllocator &allocator, const common::ObString &url, ObArray<ObString> &headers) 
 {
   int ret = OB_SUCCESS;
-  int64_t remain_timeout_us = THIS_WORKER.is_timeout_ts_valid() ? THIS_WORKER.get_timeout_remain() : timeout_sec_ * 1000000;
+  int64_t remain_timeout_us = timeout_sec_ * 1000000;
+  if (THIS_WORKER.is_timeout_ts_valid()) remain_timeout_us = std::min(remain_timeout_us, THIS_WORKER.get_timeout_remain());
   if (OB_ISNULL(url) || headers.empty()) {
     ret = OB_INVALID_ARGUMENT;
   } else {
@@ -156,7 +157,7 @@ int ObAIFuncClient::send_post(ObJsonObject *data, ObJsonObject *&response)
         ret = OB_TIMEOUT;
       } else if (res != CURLE_OK) {
         // retry
-      } else if (!is_retryable_status_code(http_code)) {
+      } else if (!is_retryable_status_code(http_code) || i == max_retry_times_) {
         break;
       } else {
         LOG_WARN("retryable http status code", K(http_code), K(i));

@@ -15,6 +15,7 @@
  */
 
 #define USING_LOG_PREFIX SQL_RESV
+#include "sql/engine/dml/ai_column.h"
 #include "config_bridge.h"
 #include "ob_ddl_resolver.h"
 #include "data_plane/blocksstable/ob_index_block_util.h"
@@ -2163,6 +2164,9 @@ int ObDDLResolver::resolve_normal_column_attribute(ObColumnSchemaV2 &column,
           column.set_autoincrement(true);
           resolve_stat.is_autoincrement_ = true;
         }
+        break;
+      case T_AI_COLUMN:
+        ret = AiColumnSchema::resolve(column, *attr_node, *allocator_);
         break;
       case T_COMMENT:{
         if (attr_node->num_child_ != 1

@@ -15,6 +15,7 @@
  */
 
 #define USING_LOG_PREFIX SHARE_SCHEMA
+#include "sql/engine/dml/ai_column.h"
 #include "sql/printer/ob_schema_printer.h"
 #include "share/ob_autoincrement_service.h"
 #include "sql/resolver/expr/ob_raw_expr_util.h"
@@ -290,6 +291,12 @@ int ObSchemaPrinter::print_table_definition_columns(const ObTableSchema &table_s
             if (OB_FAIL(databuff_printf(buf, buf_len, pos, " AUTO_INCREMENT"))) {
             }
           }
+        }
+        if(OB_SUCC(ret) && col->is_ai_column()) {
+          ObArenaAllocator ai_allocator;
+          sql::AiColumnInfo info;
+          if(OB_FAIL(info.load(ai_allocator,col->get_ai_column_info()))) {
+          } else ret=databuff_printf(buf,buf_len,pos," AI COLUMN (%s) WITH (sync_mode='async', max_retries=%ld)",info.expression.c_str(),info.max_retries);
         }
         if (OB_SUCC(ret) && OB_FAIL(print_column_lob_params(*col, buf, buf_len, pos))) {
           SHARE_SCHEMA_LOG(WARN, "fail to print lob params", K(ret));

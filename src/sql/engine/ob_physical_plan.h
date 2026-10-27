@@ -363,6 +363,7 @@ public:
   int get_all_spec_op(ObIArray<const ObOpSpec *> &simple_op_infos, const ObOpSpec &root_op_spec);
   ObSubSchemaCtx &get_subschema_ctx_for_update() { return subschema_ctx_; }
   const ObSubSchemaCtx &get_subschema_ctx() const { return subschema_ctx_; }
+  common::ObFixedArray<uint64_t, common::ObIAllocator> ai_column_strict_refs_;
   int set_all_local_session_vars(ObIArray<ObLocalSessionVar> *all_local_session_vars);
   ObIArray<ObLocalSessionVar> & get_all_local_session_vars() { return all_local_session_vars_; }
   inline bool get_insertup_can_do_gts_opt() const {return insertup_can_do_gts_opt_; }

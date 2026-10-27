@@ -2762,7 +2762,9 @@ int ObSql::code_generate(
   }
   //add local_session_var array to phy_plan_ctx
   if (OB_SUCC(ret)) {
-    if (OB_FAIL(phy_plan->set_all_local_session_vars(sql_ctx.all_local_session_vars_))) {
+    if (OB_FAIL(phy_plan->ai_column_strict_refs_.assign(stmt->get_query_ctx()->ai_column_strict_refs_))) {
+    } else if (FALSE_IT(phy_plan->calc_whether_need_trans())) {
+    } else if (OB_FAIL(phy_plan->set_all_local_session_vars(sql_ctx.all_local_session_vars_))) {
     }
   }
   NG_TRACE(cg_end);

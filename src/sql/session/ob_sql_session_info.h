@@ -589,6 +589,11 @@ public:
                          uint64_t id = OB_INVALID_ID);
   int print_all_cursor();
 
+  int ai_column_access_mode() const { return ai_column_access_mode_; }
+  void set_ai_column_access_mode(int mode) { ai_column_access_mode_ = mode; }
+private:
+  int ai_column_access_mode_ = 0;
+public:
   inline common::sqlclient::ObISQLConnection *get_inner_conn() { return inner_conn_; }
   inline void set_inner_conn(common::sqlclient::ObISQLConnection *inner_conn)
   {

@@ -15,6 +15,7 @@
  */
 
 #define USING_LOG_PREFIX SQL_RESV
+#include "sql/engine/dml/ai_column.h"
 #include "ob_del_upd_resolver.h"
 #include "sql/resolver/dml/ob_default_value_utils.h"
 #include "sql/resolver/dml/ob_update_stmt.h"
@@ -481,6 +482,68 @@ int ObDelUpdResolver::check_update_vector_col_with_vector_index(const ObTableSch
   return ret;
 }
 
+int ObDelUpdResolver::check_ai_column_target(const TableItem &item,uint64_t id)
+{
+  int ret=OB_SUCCESS;
+  if(session_info_->is_inner() || session_info_->ai_column_access_mode()!=0)return ret;
+  const ObTableSchema *table=nullptr;
+  if(OB_FAIL(schema_checker_->get_table_schema(item.get_base_table_item().ref_id_,table))) {
+  } else if(table) {
+    auto *column=table->get_column_schema(id);
+    if(column && column->is_ai_column()) {
+      ret=OB_NOT_SUPPORTED;LOG_USER_ERROR(OB_NOT_SUPPORTED,"Assigning AI result columns");
+    }
+  }
+  return ret;
+}
+
+int ObDelUpdResolver::add_ai_column_assignments(const TableItem &item,
+    const ObTableSchema &table, ObIArray<ObAssignment> &assigns)
+{
+  int ret = OB_SUCCESS;
+  if (session_info_->is_inner() || session_info_->ai_column_access_mode() == 2) return ret;
+  const int64_t user_count = assigns.count();
+  for (auto it = table.column_begin(); OB_SUCC(ret) && it != table.column_end(); ++it) {
+    auto &column = **it;
+    if (!column.is_ai_column()) continue;
+    AiColumnInfo info;
+    if (OB_FAIL(info.load(*allocator_,column.get_ai_column_info()))) break;
+    bool touched = false;
+    for (int64_t i=0; i<user_count; ++i) {
+      auto *expr = assigns.at(i).column_expr_;
+      if (!expr) { ret=OB_ERR_UNEXPECTED; break; }
+      auto *changed = table.get_column_schema(expr->get_column_id());
+      if (!changed) continue;
+      if (changed->is_ai_column() && !assigns.at(i).is_implicit_) {
+        ret=OB_NOT_SUPPORTED; LOG_USER_ERROR(OB_NOT_SUPPORTED,"Assigning AI result columns"); break;
+      }
+      if (changed->is_rowkey_column() || changed->get_column_id()==info.request_id) touched=true;
+      for (auto &name: info.dependencies) {
+        if (changed->get_column_name_str().case_compare(ObString(name.size(),name.data()))==0) touched=true;
+      }
+    }
+    if (!touched || OB_FAIL(ret)) continue;
+    uint64_t ids[]={column.get_column_id(),info.state_id,info.request_id,info.spec_id};
+    for (uint64_t id : ids) {
+      bool exists=false;
+      for (int64_t i=0;i<assigns.count();++i) if (assigns.at(i).column_expr_->get_column_id()==id) exists=true;
+      if (exists) continue;
+      auto *schema=table.get_column_schema(id); ColumnItem *item_col=nullptr;
+      if (!schema) {ret=OB_ERR_UNEXPECTED;break;}
+      ObSEArray<ObColumnRefRawExpr *,1> columns;
+      if (OB_FAIL(add_column_to_stmt(item,*schema,columns))) break;
+      if (columns.empty()) {ret=OB_ERR_UNEXPECTED;break;}
+      ObAssignment assignment;
+      assignment.column_expr_=columns.at(0);
+      assignment.expr_=columns.at(0);
+      assignment.is_implicit_=true;
+      if (OB_FAIL(ObRawExprUtils::build_wrapper_inner_expr(*params_.expr_factory_,*session_info_,assignment.expr_,assignment.expr_))) break;
+      if (OB_FAIL(assigns.push_back(assignment))) break;
+    }
+  }
+  return ret;
+}
+
 int ObDelUpdResolver::resolve_additional_assignments(ObIArray<ObTableAssignment> &assigns,
                                                      const ObStmtScope scope)
 {
@@ -511,8 +574,9 @@ int ObDelUpdResolver::resolve_additional_assignments(ObIArray<ObTableAssignment>
     } else if (OB_ISNULL(table_schema)) {
       ret = OB_ERR_UNEXPECTED;
       LOG_WARN("fail to get table schema", KPC(table_item), K(table_schema));
+    } else if (OB_FAIL(add_ai_column_assignments(*table_item, *table_schema, assigns.at(i).assignments_))) {
     } else if (OB_FAIL(table_schema->has_before_update_row_trigger(*schema_guard, trigger_exist))) {
-    } else if (OB_FAIL(generate_wrapper_expr_for_assignemnts(assigns.at(i).assignments_, trigger_exist))) {
+    } else if (OB_FAIL(generate_wrapper_expr_for_assignemnts(assigns.at(i).assignments_, trigger_exist || AiColumnSchema::has_ai_columns(*table_schema)))) {
     } else if (OB_FAIL(check_update_vector_col_with_vector_index(table_schema,
                                                                  schema_guard,
                                                                  assigns.at(i).assignments_,
@@ -1929,7 +1993,7 @@ int ObDelUpdResolver::build_column_conv_function_with_value_desc(ObInsertTableIn
                                                              tbl_col->get_collation_type())))) {
     }
     if (OB_SUCC(ret)) {
-      if (trigger_exist &&
+      if ((trigger_exist || (table_schema && AiColumnSchema::has_ai_columns(*table_schema))) &&
           OB_FAIL(ObRawExprUtils::build_wrapper_inner_expr(*params_.expr_factory_, *session_info_, column_ref, column_ref))) {
       } else {
         table_info.column_conv_exprs_.at(idx) = column_ref;
@@ -2009,7 +2073,7 @@ int ObDelUpdResolver::build_column_conv_function_with_default_expr(ObInsertTable
                                                                   *params_.allocator_,
                                                                   *column_item->get_expr(),
                                                                   expr, session_info_))) {
-        } else if (trigger_exist &&
+        } else if ((trigger_exist || AiColumnSchema::has_ai_columns(*table_schema)) &&
                   OB_FAIL(ObRawExprUtils::build_wrapper_inner_expr(*params_.expr_factory_, *session_info_, expr, expr))) {
         } else {
           function_expr = expr;
@@ -2158,6 +2222,7 @@ int ObDelUpdResolver::resolve_insert_columns(const ParseNode *node,
         ret = OB_ERR_UNEXPECTED;
       } else if (FALSE_IT(column_expr = static_cast<ObColumnRefRawExpr*>(ref_expr))) {
         //do nothing
+      } else if (OB_FAIL(check_ai_column_target(*table_item,column_expr->get_column_id()))) {
       } else if (OB_FAIL(check_insert_column_duplicate(column_expr->get_column_id(), is_duplicate))) {
       } else if (is_duplicate) {
         ret = OB_ERR_FIELD_SPECIFIED_TWICE;
@@ -2194,6 +2259,12 @@ int ObDelUpdResolver::resolve_insert_columns(const ParseNode *node,
       for (int64_t i = 0; OB_SUCC(ret) && i < N; i++) {
         uint64_t column_id = column_items.at(i).column_id_;
         bool is_duplicate = false;
+        if(table_item->is_basic_table() && !session_info_->is_inner() && session_info_->ai_column_access_mode()==0) {
+          const ObTableSchema *schema=nullptr;
+          if(OB_FAIL(schema_checker_->get_table_schema(table_item->ref_id_,schema)))break;
+          const auto *column=schema?schema->get_column_schema(column_id):nullptr;
+          if(column && column->is_ai_column())continue;
+        }
         if (OB_FAIL(check_insert_column_duplicate(column_id, is_duplicate))) {
         } else if (is_duplicate) {
           ret = OB_ERR_FIELD_SPECIFIED_TWICE;
