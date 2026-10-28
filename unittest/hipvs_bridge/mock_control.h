@@ -17,6 +17,9 @@ struct MockStats {
   int graph_views = 0, graph_copies = 0, graph_restores = 0;
   std::size_t graph_copy_bytes = 0;
   std::size_t last_itopk_size = 0, last_search_width = 0;
+  int last_build_algo = -1;
+  std::size_t last_graph_degree = 0, last_intermediate_graph_degree = 0;
+  std::size_t last_nn_descent_niter = 0;
 };
 void mock_reset();
 void mock_fail_next(Failure failure);

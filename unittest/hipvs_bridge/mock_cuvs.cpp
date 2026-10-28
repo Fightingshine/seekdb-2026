@@ -152,10 +152,17 @@ cuvsError_t cuvsCagraBuild(cuvsResources_t owner, cuvsCagraIndexParams_t params,
                           DLManagedTensor* dataset, cuvsCagraIndex_t index)
 {
   require(resources.count(owner) && params && index);
-  require(params->build_algo == NN_DESCENT && params->graph_degree == 128
-          && params->intermediate_graph_degree == 256 && params->nn_descent_niter == 100);
-  if (fail(Failure::Build)) return CUVS_ERROR;
   tensor(dataset, kDLCPU, kDLFloat);
+  const std::size_t dim = dataset->dl_tensor.shape[1];
+  const std::size_t degree = dim > 128 ? 144 : 128;
+  require(params->build_algo == NN_DESCENT && params->graph_degree == degree
+          && params->intermediate_graph_degree == 2 * degree
+          && params->nn_descent_niter == (dim > 128 ? 50 : 25));
+  if (fail(Failure::Build)) return CUVS_ERROR;
+  stats.last_build_algo = (int)params->build_algo;
+  stats.last_graph_degree = params->graph_degree;
+  stats.last_intermediate_graph_degree = params->intermediate_graph_degree;
+  stats.last_nn_descent_niter = params->nn_descent_niter;
   index->n = dataset->dl_tensor.shape[0]; index->dim = dataset->dl_tensor.shape[1];
   const auto* base = static_cast<float*>(dataset->dl_tensor.data);
   index->base.assign(base, base + index->n * index->dim);

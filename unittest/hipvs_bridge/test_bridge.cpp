@@ -1,5 +1,6 @@
 #include "mock_control.h"
 #include "seekdb_cuvs_bridge.h"
+#include <cuvs/neighbors/cagra.h>
 #include <climits>
 #include <cstdio>
 #include <cstdlib>
@@ -344,6 +345,25 @@ void graph_snapshot_contract()
   no_leaks();
 }
 #endif
+
+void build_profile_by_dimension()
+{
+  for (const long dim : {128L, 256L}) {
+    mock_reset();
+    std::vector<float> data(16 * dim, 0.0f);
+    for (long row = 0; row < 16; ++row) data[row * dim + row % dim] = 1.0f;
+    void* handle = seekdb_cuvs_build(data.data(), 16, dim);
+    CHECK(handle);
+    const auto s = mock_stats();
+    const bool high = dim > 128;
+    CHECK(s.builds == 1);
+    CHECK(s.last_build_algo == NN_DESCENT);
+    CHECK(s.last_graph_degree == (high ? 144u : 128u));
+    CHECK(s.last_intermediate_graph_degree == (high ? 288u : 256u));
+    CHECK(s.last_nn_descent_niter == (high ? 50u : 25u));
+    seekdb_cuvs_free(handle); no_leaks();
+  }
+}
 }
 
 int main(int argc, char** argv)
@@ -365,6 +385,7 @@ int main(int argc, char** argv)
   failed_search_retry(); std::puts("PASS failed_search_retry");
   mixed_shapes_and_release_retry(); std::puts("PASS mixed_shapes_and_release_retry");
   invalid_shapes(); std::puts("PASS invalid_shapes");
+  build_profile_by_dimension(); std::puts("PASS build_profile_by_dimension");
   v5_search_parameters(); std::puts("PASS v5_search_parameters");
   snapshot_roundtrip_and_failures(); std::puts("PASS snapshot_roundtrip_and_failures");
 #ifndef SEEKDB_TEST_LEGACY_BRIDGE
