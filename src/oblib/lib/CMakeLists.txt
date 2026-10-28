@@ -90,8 +90,9 @@ else()
       libfmt.a)
     # [hipVS/cuVS] optional GPU vector-index backend bridge
     # enable: -DOB_BUILD_CUVS=ON -DCUVS_BRIDGE_LIB=/path/to/libseekdb_cuvs_bridge.so
-    if (OB_BUILD_CUVS AND EXISTS "${CUVS_BRIDGE_LIB}")
-      target_link_libraries(oblib_lib PUBLIC ${CUVS_BRIDGE_LIB})
+    if (OB_BUILD_CUVS)
+      include("${PROJECT_SOURCE_DIR}/cmake/HipvsBridge.cmake")
+      seekdb_link_cuvs_bridge(oblib_lib)
     endif()
   elseif(CMAKE_SYSTEM_PROCESSOR STREQUAL "aarch64")
     target_link_libraries(oblib_lib PUBLIC

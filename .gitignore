@@ -408,3 +408,6 @@ test/var
 CLAUDE.md
 .omo/
 seekdb_data/
+
+# Local AMD candidate build output; never submit precompiled binaries.
+.amd-artifacts/

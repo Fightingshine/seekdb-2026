@@ -25,6 +25,9 @@
 #include <cstdio>
 #include <cstring>
 #include <pthread.h>
+#include <limits>
+#include <cmath>
+#include "cuvs_worker.h"
 #include "vsag/vsag.h"
 #include "vsag/errors.h"
 #include "vsag/dataset.h"
@@ -39,9 +42,6 @@
 // [hipVS/cuVS] GPU vector-search bridge symbol, implemented in
 // libseekdb_cuvs_bridge.so (internally uses cuVS CAGRA on the GPU).
 #ifdef OB_BUILD_CUVS
-extern "C" int   seekdb_cuvs_cagra_knn(const float *base, long n, long dim,
-                                       const float *query, long nq, long topk,
-                                       unsigned int *out_ids);
 extern "C" void *seekdb_cuvs_build(const float *base, long n, long dim);
 extern "C" int   seekdb_cuvs_search(void *handle, const float *query, long nq, long topk,
                                     unsigned int *out_ids, float *out_dist);
@@ -50,7 +50,6 @@ extern "C" void  seekdb_cuvs_free(void *handle);
 // GPU backend not compiled in (OB_BUILD_CUVS=OFF): inert stubs so oblib links
 // without libseekdb_cuvs_bridge.so. ob_cuvs_enabled() is false, so these are
 // never reached at runtime; they exist only to satisfy the linker.
-static int   seekdb_cuvs_cagra_knn(const float *, long, long, const float *, long, long, unsigned int *) { return -1; }
 static void *seekdb_cuvs_build(const float *, long, long) { return nullptr; }
 static int   seekdb_cuvs_search(void *, const float *, long, long, unsigned int *, float *) { return -1; }
 static void  seekdb_cuvs_free(void *) {}
@@ -75,9 +74,13 @@ struct ObCuvsEntry {
   std::vector<float> buf_vecs_; // accumulated vectors (row-major) from add_index
   std::vector<int64_t> buf_ids_;// accumulated external vids from add_index
   size_t built_n_ = 0;          // #vectors present when cuVS was last (re)built
+  size_t pending_adds_ = 0;    // CPU/GPU publication must finish before serving GPU
+  bool buffer_valid_ = true;   // never serve a partially appended GPU dataset
+  bool fallback_logged_ = false;
 };
 static std::mutex g_ob_cuvs_mu;
 static std::map<void *, ObCuvsEntry *> g_ob_cuvs_reg;
+static bool g_ob_cuvs_tracking_failed = false; // fail closed if even entry allocation fails
 static std::mutex g_ob_cuvs_marked_mu;
 static std::set<void *> g_ob_cuvs_marked;  // handles of lib=cuvs indexes (marked by the plugin)
 // GPU backend available? (used by the explicit dbms_vector.batch_knn path)
@@ -117,39 +120,138 @@ static inline void ob_vsag_trace(const char *fn, const void *h, long a, long b) 
   (void)fn; (void)h; (void)a; (void)b;
 #endif
 }
-static void ob_cuvs_register(void *key, const float *vectors, const int64_t *ids,
-                             int dim, int size) {
-  void *bridge = seekdb_cuvs_build(vectors, size, dim);
-  if (bridge == nullptr) { return; }
-  ObCuvsEntry *ent = new ObCuvsEntry();
-  ent->bridge_ = bridge; ent->dim_ = dim; ent->ids_.assign(ids, ids + size);
-  std::lock_guard<std::mutex> guard(g_ob_cuvs_mu);
-  ObCuvsEntry *&slot = g_ob_cuvs_reg[key];
-  if (slot != nullptr) { seekdb_cuvs_free(slot->bridge_); delete slot; }
-  slot = ent;
+static bool ob_cuvs_dispatch(CuvsWorker::Job function, void *argument, void *key)
+{
+  const bool completed = CuvsWorker::instance().run(function, argument);
+  if (!completed) {
+    LOG_WARN("[OBVSAG][cuVS] GPU worker failed; GPU result was not served", KP(key));
+  }
+  return completed;
 }
-// Buffer vectors arriving via add_index. Plain HNSW builds BOTH its delta and its
-// snapshot incrementally via add_index (one row at a time), so this is where the
-// real data flows -- unlike build_index which is only used by the HNSW_SQ bulk path.
-static void ob_cuvs_add(void *key, const float *vectors, const int64_t *ids,
-                        int dim, int size) {
-  if (vectors == nullptr || ids == nullptr || dim <= 0 || size <= 0) { return; }
-  std::lock_guard<std::mutex> guard(g_ob_cuvs_mu);
-  ObCuvsEntry *&slot = g_ob_cuvs_reg[key];
-  if (slot == nullptr) { slot = new ObCuvsEntry(); slot->dim_ = dim; }
-  if (slot->dim_ == 0) { slot->dim_ = dim; }
-  if (slot->dim_ != dim) { return; }
-  slot->buf_vecs_.insert(slot->buf_vecs_.end(), vectors,
-                         vectors + static_cast<size_t>(dim) * size);
-  slot->buf_ids_.insert(slot->buf_ids_.end(), ids, ids + size);
+struct CuvsBuildJob {
+  const float *vectors;
+  long n;
+  long dim;
+  void *bridge;
+};
+static void *ob_cuvs_build_job(void *argument)
+{
+  CuvsBuildJob *job = static_cast<CuvsBuildJob *>(argument);
+  job->bridge = seekdb_cuvs_build(job->vectors, job->n, job->dim);
+  return nullptr;
 }
-static void ob_cuvs_erase(void *key) {
-  { std::lock_guard<std::mutex> mg(g_ob_cuvs_marked_mu); g_ob_cuvs_marked.erase(key); }
+static void *ob_cuvs_free_job(void *argument)
+{
+  seekdb_cuvs_free(argument);
+  return nullptr;
+}
+static void ob_cuvs_release(void *bridge, void *key)
+{
+  if (bridge != nullptr) { ob_cuvs_dispatch(ob_cuvs_free_job, bridge, key); }
+}
+static bool ob_cuvs_fallback(ObCuvsEntry *entry, void *key, const char *reason)
+{
+  if (entry != nullptr && !entry->fallback_logged_) {
+    LOG_WARN("[OBVSAG][cuVS] CPU fallback; not a GPU result", KP(key), K(reason),
+             K(entry->built_n_));
+    entry->fallback_logged_ = true;
+  }
+  ob_vsag_trace("cuvs_fallback", key, entry ? static_cast<long>(entry->built_n_) : 0, 0);
+  return false;
+}
+static bool ob_cuvs_register(void *key, const float *vectors, const int64_t *ids,
+                             int dim, int size)
+{
+  if (key == nullptr || vectors == nullptr || ids == nullptr || dim <= 0 || size <= 0 ||
+      static_cast<size_t>(size) > std::numeric_limits<size_t>::max() / dim) { return false; }
+  ObCuvsEntry *entry = nullptr;
+  try {
+    entry = new ObCuvsEntry();
+    entry->dim_ = dim;
+    entry->buf_vecs_.assign(vectors, vectors + static_cast<size_t>(size) * dim);
+    entry->buf_ids_.assign(ids, ids + size);
+    entry->ids_ = entry->buf_ids_;
+    CuvsBuildJob job{entry->buf_vecs_.data(), size, dim, nullptr};
+    if (!ob_cuvs_dispatch(ob_cuvs_build_job, &job, key) || job.bridge == nullptr) {
+      delete entry;
+      return false;
+    }
+    entry->bridge_ = job.bridge;
+    entry->built_n_ = static_cast<size_t>(size);
+    std::lock_guard<std::mutex> guard(g_ob_cuvs_mu);
+    ObCuvsEntry *&slot = g_ob_cuvs_reg[key];
+    if (slot != nullptr) {
+      ob_cuvs_release(slot->bridge_, key);
+      delete slot;
+    }
+    slot = entry;
+    return true;
+  } catch (...) {
+    if (entry != nullptr) { ob_cuvs_release(entry->bridge_, key); delete entry; }
+    LOG_WARN("[OBVSAG][cuVS] GPU registration failed; no successful GPU build reported", KP(key));
+    return false;
+  }
+}
+// Mark the publication window before touching VSAG, without serializing CPU
+// graph construction under the registry lock. GPU probes cannot use an older
+// snapshot between CPU acceptance and publication of the corresponding buffer.
+static bool ob_cuvs_begin_add(void *key, int dim)
+{
   std::lock_guard<std::mutex> guard(g_ob_cuvs_mu);
-  auto it = g_ob_cuvs_reg.find(key);
-  if (it != g_ob_cuvs_reg.end()) {
-    if (it->second->bridge_) { seekdb_cuvs_free(it->second->bridge_); }
-    delete it->second; g_ob_cuvs_reg.erase(it);
+  if (g_ob_cuvs_tracking_failed) { return false; }
+  try {
+    ObCuvsEntry *&slot = g_ob_cuvs_reg[key];
+    if (slot == nullptr) { slot = new ObCuvsEntry(); slot->dim_ = dim; }
+    if (!slot->buffer_valid_ || slot->dim_ != dim ||
+        slot->pending_adds_ == std::numeric_limits<size_t>::max()) {
+      slot->buffer_valid_ = false;
+      ob_cuvs_fallback(slot, key, "GPU input dimension or publication state invalid");
+      return false;
+    }
+    ++slot->pending_adds_;
+    return true;
+  } catch (...) {
+    // If the entry itself cannot be recorded, a later prefix must never be
+    // treated as a complete dataset after memory pressure subsides.
+    g_ob_cuvs_tracking_failed = true;
+    LOG_WARN("[OBVSAG][cuVS] GPU tracking allocation failed; registered GPU serving disabled", KP(key));
+    return false;
+  }
+}
+static void ob_cuvs_finish_add(void *key, const float *vectors, const int64_t *ids,
+                               int dim, int size, bool accepted)
+{
+  std::lock_guard<std::mutex> guard(g_ob_cuvs_mu);
+  auto found = g_ob_cuvs_reg.find(key);
+  if (found == g_ob_cuvs_reg.end() || found->second == nullptr) { return; }
+  ObCuvsEntry *entry = found->second;
+  if (entry->pending_adds_ > 0) { --entry->pending_adds_; }
+  if (!accepted || !entry->buffer_valid_) { return; }
+  try {
+    const size_t count = static_cast<size_t>(size);
+    if (dim <= 0 || size <= 0 || entry->dim_ != dim ||
+        count > entry->buf_ids_.max_size() - entry->buf_ids_.size() ||
+        count > (entry->buf_vecs_.max_size() - entry->buf_vecs_.size()) / dim) {
+      entry->buffer_valid_ = false;
+      ob_cuvs_fallback(entry, key, "invalid buffer shape or capacity");
+      return;
+    }
+    entry->buf_vecs_.insert(entry->buf_vecs_.end(), vectors, vectors + count * dim);
+    entry->buf_ids_.insert(entry->buf_ids_.end(), ids, ids + count);
+  } catch (...) {
+    entry->buffer_valid_ = false;
+    ob_cuvs_fallback(entry, key, "GPU input buffer allocation failed");
+  }
+}
+static void ob_cuvs_erase(void *key)
+{
+  { std::lock_guard<std::mutex> marked(g_ob_cuvs_marked_mu); g_ob_cuvs_marked.erase(key); }
+  std::lock_guard<std::mutex> guard(g_ob_cuvs_mu);
+  auto entry = g_ob_cuvs_reg.find(key);
+  if (entry != g_ob_cuvs_reg.end()) {
+    if (entry->second != nullptr) { ob_cuvs_release(entry->second->bridge_, key); }
+    delete entry->second;
+    g_ob_cuvs_reg.erase(entry);
   }
 }
 struct ObCuvsJob {
@@ -162,11 +264,12 @@ struct ObCuvsJob {
 static void *ob_cuvs_job(void *arg) {
   ObCuvsJob *j = static_cast<ObCuvsJob *>(arg);
   if (j->need_build) {
+    std::vector<int64_t> built_ids(j->ent->buf_ids_);
     void *nb = seekdb_cuvs_build(j->ent->buf_vecs_.data(), static_cast<long>(j->n),
                                  static_cast<long>(j->dim));
     if (nb != nullptr) {
       if (j->ent->bridge_ != nullptr) { seekdb_cuvs_free(j->ent->bridge_); }
-      j->ent->bridge_ = nb; j->ent->built_n_ = j->n; j->ent->ids_ = j->ent->buf_ids_;
+      j->ent->bridge_ = nb; j->ent->built_n_ = j->n; j->ent->ids_.swap(built_ids);
       j->built_ = true;
     }
   }
@@ -190,11 +293,12 @@ struct ObCuvsBatchJob {
 static void *ob_cuvs_batch_job(void *arg) {
   ObCuvsBatchJob *j = static_cast<ObCuvsBatchJob *>(arg);
   if (j->need_build) {
+    std::vector<int64_t> built_ids(j->ent->buf_ids_);
     void *nb = seekdb_cuvs_build(j->ent->buf_vecs_.data(), static_cast<long>(j->n),
                                  static_cast<long>(j->ent->dim_));
     if (nb != nullptr) {
       if (j->ent->bridge_ != nullptr) { seekdb_cuvs_free(j->ent->bridge_); }
-      j->ent->bridge_ = nb; j->ent->built_n_ = j->n; j->ent->ids_ = j->ent->buf_ids_;
+      j->ent->bridge_ = nb; j->ent->built_n_ = j->n; j->ent->ids_.swap(built_ids);
       j->built_ = true;
     }
   }
@@ -227,29 +331,42 @@ static void *ob_cuvs_raw_batch_job(void *arg) {
 static const size_t OB_CUVS_MIN_PTS = 256;  // CAGRA needs a graph; below this -> VSAG
 
 static bool ob_cuvs_try_search(void *key, vsag::Allocator *alloc,
-                               const float *query, int /*dim*/, int64_t topk,
+                               const float *query, int dim, int64_t topk,
                                const float *&dist, const int64_t *&ids,
                                int64_t &result_size, void *filter, bool reverse_filter) {
-  if (topk <= 0) { return false; }
+  if (query == nullptr || topk <= 0) { return false; }
   std::lock_guard<std::mutex> guard(g_ob_cuvs_mu);
   auto it = g_ob_cuvs_reg.find(key);
   if (it == g_ob_cuvs_reg.end()) { return false; }
   ObCuvsEntry *ent = it->second;
+  if (ent == nullptr) { return false; }
+  if (g_ob_cuvs_tracking_failed || ent->pending_adds_ != 0 ||
+      !ent->buffer_valid_ || dim != ent->dim_ ||
+      static_cast<uint64_t>(topk) > ent->buf_ids_.size()) {
+    return ob_cuvs_fallback(ent, key, "invalid or incomplete GPU input");
+  }
   // Lazily (re)build the GPU CAGRA index when there are enough points and either
   // nothing is built yet or the buffer grew materially (>=2x). Build+search run on
   // a 32MB-stack pthread (cuVS overflows the OB worker stack otherwise).
   const size_t n = ent->buf_ids_.size();
   const bool need_build =
-      (n >= OB_CUVS_MIN_PTS && (ent->bridge_ == nullptr || n >= ent->built_n_ * 2));
+      (n >= OB_CUVS_MIN_PTS && (ent->bridge_ == nullptr ||
+        (n >= ent->built_n_ && n - ent->built_n_ >= ent->built_n_)));
   std::vector<unsigned> off(topk);
   std::vector<float> dst(topk);
   ObCuvsJob job{ent, query, topk, static_cast<int>(ent->dim_), n, need_build, &off, &dst, -1, false};
-  pthread_t tid; pthread_attr_t attr; pthread_attr_init(&attr);
-  pthread_attr_setstacksize(&attr, 32UL * 1024 * 1024);
-  if (pthread_create(&tid, &attr, ob_cuvs_job, &job) == 0) { pthread_join(tid, nullptr); }
-  pthread_attr_destroy(&attr);
+  if (!ob_cuvs_dispatch(ob_cuvs_job, &job, key)) {
+    return ob_cuvs_fallback(ent, key, "large-stack GPU worker failed");
+  }
   if (job.built_) { ob_vsag_trace("cuvs_build", key, static_cast<long>(ent->dim_), static_cast<long>(n)); }
-  if (ent->bridge_ == nullptr || job.rc_ != 0) { return false; }
+  if (ent->bridge_ == nullptr || job.rc_ != 0) {
+    return ob_cuvs_fallback(ent, key, "GPU build/search failed or snapshot is stale");
+  }
+  for (int64_t i = 0; i < topk; ++i) {
+    if (off[i] >= ent->ids_.size() || !std::isfinite(dst[i])) {
+      return ob_cuvs_fallback(ent, key, "GPU returned an invalid row offset or distance");
+    }
+  }
   // Post-filter: cuVS returned UNFILTERED top-k. Apply the query's row filter
   // (WHERE predicate / deleted rows) with the SAME semantics VSAG uses: a row is
   // valid iff reverse_filter ? test(vid) : !test(vid). If ANY of the top-k is
@@ -259,7 +376,7 @@ static bool ob_cuvs_try_search(void *key, vsag::Allocator *alloc,
     for (int64_t i = 0; i < topk; ++i) {
       int64_t vid = (off[i] < ent->ids_.size()) ? static_cast<int64_t>(ent->ids_[off[i]]) : -1;
       const bool valid = reverse_filter ? fi->test(vid) : !fi->test(vid);
-      if (!valid) { return false; }
+      if (!valid) { return ob_cuvs_fallback(ent, key, "GPU top-k excluded by row filter"); }
     }
   }
   int64_t *out_ids = static_cast<int64_t *>(
@@ -269,7 +386,7 @@ static bool ob_cuvs_try_search(void *key, vsag::Allocator *alloc,
   if (out_ids == nullptr || out_dist == nullptr) {
     if (alloc) { if (out_ids) alloc->Deallocate(out_ids); if (out_dist) alloc->Deallocate(out_dist); }
     else { ::free(out_ids); ::free(out_dist); }
-    return false;
+    return ob_cuvs_fallback(ent, key, "query result allocation failed");
   }
   for (int64_t i = 0; i < topk; ++i) {
     unsigned o = off[i];
@@ -277,6 +394,7 @@ static bool ob_cuvs_try_search(void *key, vsag::Allocator *alloc,
     out_dist[i] = dst[i];
   }
   ids = out_ids; dist = out_dist; result_size = topk;
+  ent->fallback_logged_ = false;
   ob_vsag_trace("cuvs_serve", key, static_cast<long>(topk), static_cast<long>(ent->ids_.size()));
   return true;
 }
@@ -1248,9 +1366,13 @@ int build_index(VectorIndexPtr &index_handler, float *vector_list,
     }
     if (OB_FAIL(hnsw->build_index(dataset))) {
     } else if (ob_cuvs_marked(index_handler)) {
-      ob_cuvs_register(index_handler, vector_list, ids, dim, size);
-      LOG_INFO("[OBVSAG][cuVS] built GPU CAGRA index alongside VSAG",
-               KP(index_handler), K(dim), K(size));
+      if (ob_cuvs_register(index_handler, vector_list, ids, dim, size)) {
+        LOG_INFO("[OBVSAG][cuVS] built GPU CAGRA index alongside VSAG",
+                 KP(index_handler), K(dim), K(size));
+      } else {
+        LOG_WARN("[OBVSAG][cuVS] GPU build failed; CPU baseline remains available",
+                 KP(index_handler), K(dim), K(size));
+      }
     }
   }
   return ret;
@@ -1293,10 +1415,6 @@ int add_index(VectorIndexPtr &index_handler, float *vector,
 {
   int ret = OB_SUCCESS;
   ob_vsag_trace("add_dense", (const void*)index_handler, (long)(dim), (long)(size));
-  if (ob_cuvs_marked(index_handler) && index_handler != nullptr &&
-      strcmp(static_cast<HnswIndexHandler *>(index_handler)->get_metric(), "l2") == 0) {
-    ob_cuvs_add(index_handler, vector, ids, dim, size);
-  }
   if (index_handler == nullptr || vector == nullptr || ids == nullptr) {
     ret = OB_INVALID_ARGUMENT;
     LOG_WARN("[OBVSAG] null pointer addr", KP(index_handler), KP(vector), KP(ids));
@@ -1312,7 +1430,12 @@ int add_index(VectorIndexPtr &index_handler, float *vector,
     if (extra_info != nullptr) {
       incremental->ExtraInfos(extra_info);
     }
+    const bool gpu_publication = dim > 0 && size > 0 && ob_cuvs_marked(index_handler) &&
+        strcmp(hnsw->get_metric(), "l2") == 0 && ob_cuvs_begin_add(index_handler, dim);
     if (OB_FAIL(hnsw->add_index(incremental))) {
+    }
+    if (gpu_publication) {
+      ob_cuvs_finish_add(index_handler, vector, ids, dim, size, OB_SUCC(ret));
     }
   }
   return ret;
@@ -1730,7 +1853,11 @@ int cuvs_cagra_knn(const float *base, long n, long dim,
                    const float *query, long nq, long topk, unsigned int *out_ids)
 {
   // Route to the hipVS/cuVS GPU backend (bridge .so). Returns 0 on success.
-  return ::seekdb_cuvs_cagra_knn(base, n, dim, query, nq, topk, out_ids);
+  if (!ob_cuvs_enabled() || base == nullptr || query == nullptr || out_ids == nullptr ||
+      n <= 0 || dim <= 0 || nq <= 0 || topk <= 0 || topk > n) { return -1; }
+  ObCuvsRawBatchJob job{base, n, dim, query, nq, topk, out_ids, nullptr, 0};
+  if (!ob_cuvs_dispatch(ob_cuvs_raw_batch_job, &job, nullptr)) { return -1; }
+  return job.served_ == nq ? 0 : -1;
 }
 
 // [hipVS/cuVS BATCH operator] Feed nq probe vectors (row-major, dim from the
@@ -1748,27 +1875,45 @@ long cuvs_knn_search_batch(void *key, const float *queries, long nq, long topk,
   auto it = g_ob_cuvs_reg.find(key);
   if (it == g_ob_cuvs_reg.end()) { return 0; }
   ObCuvsEntry *ent = it->second;
+  if (ent == nullptr) { return 0; }
+  if (g_ob_cuvs_tracking_failed || ent->pending_adds_ != 0 ||
+      !ent->buffer_valid_ || static_cast<uint64_t>(topk) > ent->buf_ids_.size() ||
+      static_cast<uint64_t>(nq) > std::numeric_limits<size_t>::max() /
+          sizeof(unsigned) / static_cast<uint64_t>(topk)) {
+    ob_cuvs_fallback(ent, key, "invalid batch shape or incomplete GPU input");
+    return 0;
+  }
   const size_t n = ent->buf_ids_.size();
   const bool need_build =
-      (n >= OB_CUVS_MIN_PTS && (ent->bridge_ == nullptr || n >= ent->built_n_ * 2));
+      (n >= OB_CUVS_MIN_PTS && (ent->bridge_ == nullptr ||
+        (n >= ent->built_n_ && n - ent->built_n_ >= ent->built_n_)));
   std::vector<unsigned> off(static_cast<size_t>(nq) * topk);
-  std::vector<float> dst(static_cast<size_t>(nq) * topk);
   ObCuvsBatchJob job{ent, queries, nq, topk, n, need_build,
-                     off.data(), dst.data(), 0, false};
-  pthread_t tid; pthread_attr_t attr; pthread_attr_init(&attr);
-  pthread_attr_setstacksize(&attr, 32UL * 1024 * 1024);
-  if (pthread_create(&tid, &attr, ob_cuvs_batch_job, &job) == 0) { pthread_join(tid, nullptr); }
-  pthread_attr_destroy(&attr);
+                     off.data(), out_dist, 0, false};
+  if (!ob_cuvs_dispatch(ob_cuvs_batch_job, &job, key)) {
+    ob_cuvs_fallback(ent, key, "batch GPU worker failed");
+    return 0;
+  }
   if (job.built_) { ob_vsag_trace("cuvs_batch_build", key, static_cast<long>(ent->dim_), static_cast<long>(n)); }
-  if (job.served_ != nq) { return 0; }
+  if (job.served_ != nq) {
+    ob_cuvs_fallback(ent, key, "batch GPU build/search failed or snapshot is stale");
+    return 0;
+  }
+  for (size_t p = 0; p < off.size(); ++p) {
+    if (off[p] >= ent->ids_.size() || !std::isfinite(out_dist[p])) {
+      ob_cuvs_fallback(ent, key, "batch GPU returned an invalid result");
+      return 0;
+    }
+  }
   for (long q = 0; q < nq; ++q) {
     for (long i = 0; i < topk; ++i) {
       const size_t p = static_cast<size_t>(q) * topk + i;
       const unsigned o = off[p];
       out_ids[p] = (o < ent->ids_.size()) ? ent->ids_[o] : -1;
-      out_dist[p] = dst[p];
+      // Distances are already copied directly into the caller buffer.
     }
   }
+  ent->fallback_logged_ = false;
   ob_vsag_trace("cuvs_batch", key, nq, topk);
   return nq;
 }
@@ -1785,10 +1930,10 @@ long cuvs_batch_knn(const float *base, long n, long dim,
   if (base == nullptr || query == nullptr || out_ids == nullptr ||
       out_dist == nullptr || n <= 0 || dim <= 0 || nq <= 0 || topk <= 0) { return 0; }
   ObCuvsRawBatchJob job{base, n, dim, query, nq, topk, out_ids, out_dist, 0};
-  pthread_t tid; pthread_attr_t attr; pthread_attr_init(&attr);
-  pthread_attr_setstacksize(&attr, 32UL * 1024 * 1024);
-  if (pthread_create(&tid, &attr, ob_cuvs_raw_batch_job, &job) == 0) { pthread_join(tid, nullptr); }
-  pthread_attr_destroy(&attr);
+  if (!ob_cuvs_dispatch(ob_cuvs_raw_batch_job, &job, nullptr)) { return 0; }
+  if (job.served_ != nq) {
+    LOG_WARN("[OBVSAG][cuVS] raw batch GPU did not serve; not a GPU success", K(n), K(nq), K(dim));
+  }
   ob_vsag_trace("cuvs_raw_batch", base, nq, topk);
   return job.served_;
 }

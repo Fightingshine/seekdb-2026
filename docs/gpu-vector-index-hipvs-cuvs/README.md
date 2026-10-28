@@ -135,3 +135,9 @@ The no-GPU DDL contract remains covered by
 - GPU validation is manual because upstream CI has no compatible GPU runner.
 - Multi-GPU, long-duration, and snapshot-reload coverage are out of scope for
   this phase.
+
+## 本候选的 AMD 优化交付（2026-10-28）
+
+本候选基于冻结提交08c76418a8e1fef3c1aae83010658ff56a4faa57。新增同步大栈线程复用、索引级查询工作区与参数复用、显式流传输、缓冲一致性及ID校验。FP32/L2、建图/查询参数保持不变。默认GPU CMake配置从本次源码构建独立SONAME的libseekdb_cuvs_bridge_candidate.so，避免误链接旧桥接库；CPU-only配置不需要GPU SDK。
+
+本轮按要求未编译、未测试、未跑GPU基准，不能把上方基线历史状态当成本候选验证结果。提交步骤见仓库根目录AMD_SUBMISSION.md；实现、仅构建脚本、后续可选检查与空白实验报告见contest/。本候选的效果与得分均待正式提测。

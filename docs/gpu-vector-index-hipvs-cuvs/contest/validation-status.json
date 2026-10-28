@@ -1,0 +1,31 @@
+{
+  "schemaVersion": 1,
+  "recordedDate": "2026-10-28",
+  "timezone": "Asia/Shanghai",
+  "task": "AMD hipVS/cuVS CAGRA 构建优化",
+  "frozenBase": "08c76418a8e1fef3c1aae83010658ff56a4faa57",
+  "branch": "amd-cagra-submit",
+  "state": "implementation_complete_unverified",
+  "testsIntentionallyNotRun": true,
+  "compilation": "not_run",
+  "unitTests": "not_run",
+  "gpuRuntime": "not_run",
+  "recall": "not_run",
+  "cpuRegression": "not_run",
+  "performance": "not_run",
+  "officialEvaluation": "pending_user",
+  "candidateCommit": null,
+  "performanceNumbers": null,
+  "score": null,
+  "staticChecks": {
+    "baselineCommitAndTag": "confirmed",
+    "fullHistoryPresent": true,
+    "patchWhitespace": "passed",
+    "bashSyntaxOnly": "passed",
+    "bazelInventoryParseOnly": "passed",
+    "note": "这些是Git元数据与文本语法检查，不是编译、单元测试、GPU运行或性能验证。"
+  },
+  "submissionRepository": "Fightingshine/seekdb-2026",
+  "candidateCommitSource": "git rev-parse HEAD；文件不内嵌自身提交的SHA",
+  "publicationRequested": "commit_and_push"
+}

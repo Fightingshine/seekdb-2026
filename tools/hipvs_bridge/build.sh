@@ -24,12 +24,13 @@ mkdir -p "$(dirname "$OUTPUT")"
   -shared \
   -fPIC \
   -O2 \
+  -pthread \
   -D__HIP_PLATFORM_AMD__ \
   -I"$HIPVS_ROOT/include" \
   -I"$ROCM_ROOT/include" \
   "$SCRIPT_DIR/seekdb_cuvs_bridge.c" \
   -L"$HIPVS_ROOT/lib" \
-  -Wl,-soname,libseekdb_cuvs_bridge.so \
+  -Wl,-soname,"$(basename "$OUTPUT")" \
   -Wl,-rpath,"$HIPVS_ROOT/lib:$ROCM_ROOT/lib" \
   -lcuvs_c \
   -o "$OUTPUT"
