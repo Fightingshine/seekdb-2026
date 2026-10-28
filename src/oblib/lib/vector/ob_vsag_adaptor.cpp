@@ -30,6 +30,7 @@
 #include <cstdlib>
 #include <cstdio>
 #include <cstring>
+#include <cstdint>
 #include <pthread.h>
 #include <cmath>
 #include "cuvs_worker.h"
@@ -370,9 +371,64 @@ static bool ob_cuvs_try_search(void *key, vsag::Allocator *alloc,
 
 static const char OB_CUVS_SNAPSHOT_MAGIC[8] = {'O', 'B', 'C', 'U', 'V', 'S', '0', '2'};
 static const char OB_CUVS_COMPACT_MAGIC[8] = {'O', 'B', 'C', 'U', 'V', 'S', '0', '3'};
+static const char OB_CUVS_FP16_MAGIC[8] = {'O', 'B', 'C', 'U', 'V', 'S', '0', '4'};
 static int ob_cuvs_snapshot_version(const char *magic) {
   return 0 == memcmp(magic, OB_CUVS_SNAPSHOT_MAGIC, 8) ? 2 :
-         0 == memcmp(magic, OB_CUVS_COMPACT_MAGIC, 8) ? 3 : 0;
+         0 == memcmp(magic, OB_CUVS_COMPACT_MAGIC, 8) ? 3 :
+         0 == memcmp(magic, OB_CUVS_FP16_MAGIC, 8) ? 4 : 0;
+}
+
+// Portable IEEE-754 binary32 <-> binary16 conversion. The snapshot keeps the
+// original FP32 vectors in GPU/search paths; only the on-disk payload is FP16.
+static uint16_t f32_to_f16_bits(float f) {
+  uint32_t x = 0;
+  memcpy(&x, &f, sizeof(x));
+  const uint32_t sign = (x >> 16) & 0x8000U;
+  const int32_t exp = static_cast<int32_t>((x >> 23) & 0xffU);
+  uint32_t mant = x & 0x7fffffU;
+  if (exp == 0xff) { return static_cast<uint16_t>(sign | 0x7c00U | (mant ? 0x200U : 0)); }
+  int32_t e = exp - 127 + 15;
+  if (e >= 0x1f) { return static_cast<uint16_t>(sign | 0x7c00U); }
+  if (e <= 0) {
+    if (e < -10) { return static_cast<uint16_t>(sign); }
+    mant |= 0x800000U;
+    const uint32_t shift = static_cast<uint32_t>(14 - e);
+    uint32_t half_mant = mant >> shift;
+    const uint32_t rem = mant & ((1U << shift) - 1U);
+    const uint32_t halfway = 1U << (shift - 1U);
+    if (rem > halfway || (rem == halfway && (half_mant & 1U))) { ++half_mant; }
+    return static_cast<uint16_t>(sign | half_mant);
+  }
+  uint32_t half_exp = static_cast<uint32_t>(e) << 10;
+  uint32_t half_mant = mant >> 13;
+  const uint32_t rem = mant & 0x1fffU;
+  if (rem > 0x1000U || (rem == 0x1000U && (half_mant & 1U))) {
+    ++half_mant;
+    if (half_mant == 0x400U) { half_mant = 0; half_exp += 0x400U; }
+  }
+  return static_cast<uint16_t>(sign | half_exp | half_mant);
+}
+static float f16_bits_to_f32(uint16_t h) {
+  const uint32_t sign = static_cast<uint32_t>(h & 0x8000U) << 16;
+  uint32_t exp = (h >> 10) & 0x1fU;
+  uint32_t mant = h & 0x3ffU;
+  uint32_t x = 0;
+  if (exp == 0) {
+    if (mant == 0) { x = sign; }
+    else {
+      int32_t e = -1;
+      do { ++e; mant <<= 1; } while ((mant & 0x400U) == 0);
+      mant &= 0x3ffU;
+      x = sign | (static_cast<uint32_t>(127 - 15 - e) << 23) | (mant << 13);
+    }
+  } else if (exp == 0x1fU) {
+    x = sign | 0x7f800000U | (mant << 13);
+  } else {
+    x = sign | ((exp - 15 + 127) << 23) | (mant << 13);
+  }
+  float f = 0.0f;
+  memcpy(&f, &x, sizeof(f));
+  return f;
 }
 struct ObCuvsSnapshotFile {
   FILE *file_ = ::tmpfile();
@@ -447,6 +503,16 @@ static bool ob_cuvs_read(std::istream &in, void *data, size_t bytes) {
   return true;
 }
 
+static bool ob_cuvs_read_vecs(std::istream &in, std::vector<float> &vecs, bool fp16) {
+  if (!fp16) {
+    return ob_cuvs_read(in, vecs.data(), vecs.size() * sizeof(float));
+  }
+  std::vector<uint16_t> half(vecs.size());
+  if (!ob_cuvs_read(in, half.data(), half.size() * sizeof(uint16_t))) { return false; }
+  for (size_t i = 0; i < vecs.size(); ++i) { vecs[i] = f16_bits_to_f32(half[i]); }
+  return true;
+}
+
 // Returns false when the index is not a GPU candidate and must use the VSAG format.
 static bool ob_cuvs_serialize(void *key, std::ostream &out, int &ret) {
   ret = OB_SUCCESS;
@@ -485,13 +551,17 @@ static bool ob_cuvs_serialize(void *key, std::ostream &out, int &ret) {
   const int32_t dim32 = ent->dim_;
   const int32_t degree32 = static_cast<int32_t>(job.degree);
   const int64_t n64 = static_cast<int64_t>(n);
-  if (!ob_cuvs_write(out, OB_CUVS_COMPACT_MAGIC, sizeof(OB_CUVS_COMPACT_MAGIC)) ||
+  std::vector<uint16_t> half_vecs(ent->buf_vecs_.size());
+  for (size_t i = 0; i < ent->buf_vecs_.size(); ++i) {
+    half_vecs[i] = f32_to_f16_bits(ent->buf_vecs_[i]);
+  }
+  if (!ob_cuvs_write(out, OB_CUVS_FP16_MAGIC, sizeof(OB_CUVS_FP16_MAGIC)) ||
       !ob_cuvs_write(out, &graph_bytes, sizeof(graph_bytes)) ||
       !ob_cuvs_write(out, &dim32, sizeof(dim32)) ||
       !ob_cuvs_write(out, &degree32, sizeof(degree32)) ||
       !ob_cuvs_write(out, &n64, sizeof(n64)) ||
       !ob_cuvs_write(out, ent->buf_ids_.data(), n * sizeof(int64_t)) ||
-      !ob_cuvs_write(out, ent->buf_vecs_.data(), ent->buf_vecs_.size() * sizeof(float))) {
+      !ob_cuvs_write(out, half_vecs.data(), half_vecs.size() * sizeof(uint16_t))) {
     ret = OB_ERR_UNEXPECTED;
     LOG_WARN("[OBVSAG][cuVS] failed to write snapshot stream", K(ret), KP(key), K(n));
     return true;
@@ -518,7 +588,9 @@ static bool ob_cuvs_serialize(void *key, std::ostream &out, int &ret) {
 }
 
 // Consumes the stream after the magic. Registers and marks the handle for GPU search.
-static int ob_cuvs_deserialize(void *key, int expected_dim, std::istream &in, bool compact = false) {
+static int ob_cuvs_deserialize(void *key, int expected_dim, std::istream &in, int version = 0) {
+  const bool compact = version >= 3;
+  const bool fp16_vec = version >= 4;
   int ret = OB_SUCCESS;
   uint64_t graph_bytes = 0;
   int32_t dim32 = 0;
@@ -546,7 +618,7 @@ static int ob_cuvs_deserialize(void *key, int expected_dim, std::istream &in, bo
     ent->buf_ids_.resize(n);
     ent->buf_vecs_.resize(n * static_cast<size_t>(dim32));
     if (!ob_cuvs_read(in, ent->buf_ids_.data(), n * sizeof(int64_t)) ||
-        !ob_cuvs_read(in, ent->buf_vecs_.data(), ent->buf_vecs_.size() * sizeof(float))) {
+        !ob_cuvs_read_vecs(in, ent->buf_vecs_, fp16_vec)) {
       delete ent;
       ret = OB_ERR_UNEXPECTED;
       LOG_WARN("[OBVSAG][cuVS] truncated snapshot payload", K(ret), KP(key), K(n64));
@@ -2032,7 +2104,7 @@ int fdeserialize(VectorIndexPtr &index_handler,
       const std::streamsize got = sb->sgetn(magic, sizeof(magic));
       if (got == static_cast<std::streamsize>(sizeof(magic)) &&
           ob_cuvs_snapshot_version(magic) != 0) {
-        return ob_cuvs_deserialize(index_handler, dim, in_stream, ob_cuvs_snapshot_version(magic) == 3);
+        return ob_cuvs_deserialize(index_handler, dim, in_stream, ob_cuvs_snapshot_version(magic));
       }
       if (sb->pubseekoff(-got, std::ios_base::cur, std::ios_base::in) == std::streampos(-1)) {
         ret = OB_ERR_UNEXPECTED;

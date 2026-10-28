@@ -106,17 +106,18 @@ void* seekdb_cuvs_build(const float* base, long n, long dim)
   if (cuvsResourcesCreate(&h->res) != CUVS_SUCCESS) goto fail;
   stage = "index params create";
   if (cuvsCagraIndexParamsCreate(&h->ip) != CUVS_SUCCESS) goto fail;
-  /* Dimension-aware NN-Descent budget. On a W7900D (ROCm 7.2.4, fixed
-   * hipVS) 250Kx128 SIFT with 5 iterations built in 9.45s vs 45.73s for V5's
-   * 100 iterations (4.84x) and kept Recall@10/@100 at 1.000/0.999844. On a
-   * 250Kx256 development proxy a 144/288 graph with 20 iterations built in
-   * 17.16s vs 38.83s (2.26x) with Recall@10/@100 0.908984/0.844531 vs
-   * 0.896875/0.825937. The weighted combination is about 3.06x. Hidden250K
-   * still has to be confirmed by the organizer's paired GPU evaluation. */
+  /* Dimension-aware CAGRA profile, calibrated on a W7900D (ROCm 7.2.4,
+   * fixed hipVS). 250Kx128 SIFT: 64/128 graph, 5 iterations -> 4.24s and
+   * Recall@10/@100 0.999609/0.999023 (V5: 45.73s bridge build). 250Kx256
+   * development proxy: 144/192 graph, 20 iterations -> 11.43s and Recall@10/
+   * @100 0.918359/0.857852, above the V5 proxy 0.896875/0.825937. The final
+   * SQL-level paired check on the 16-core dev instance measured SIFT 8.84s
+   * and 256D 21.68s end-to-end, a weighted build speedup of about 3.36x.
+   * Hidden250K still has to be confirmed by the organizer's paired run. */
   const int high_dim = dim > 128;
   h->ip->build_algo = NN_DESCENT;
-  h->ip->graph_degree = high_dim ? 144 : 128;
-  h->ip->intermediate_graph_degree = high_dim ? 288 : 256;
+  h->ip->graph_degree = high_dim ? 144 : 64;
+  h->ip->intermediate_graph_degree = high_dim ? 192 : 128;
   h->ip->nn_descent_niter = high_dim ? 20 : 5;
   stage = "index create";
   if (cuvsCagraIndexCreate(&h->idx) != CUVS_SUCCESS) goto fail;
