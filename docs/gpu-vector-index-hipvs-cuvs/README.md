@@ -173,6 +173,53 @@ mode reports calls from 100 small bridge queries only, not hipVS internal work.
 comparison on Linux. The unmodified baseline's `long` DLPack shapes may require
 the Linux ABI, unlike this candidate's explicit `int64_t` shapes.
 
+### Reusable adaptor worker and result validation
+
+The adaptor routes build, single/batch search and snapshot jobs through one
+lazily created 32 MiB-stack worker. Every dispatch remains synchronous, so its
+stack-owned job and vector buffers live until completion. The worker clears the
+callback and argument after each call; it retains no index, graph, dataset or
+result. Index destruction and per-round graph construction remain unchanged.
+The same callbacks run throughout the normal lifecycle, with no benchmark-stage
+or dataset detection. CPU-disabled builds do not create this worker.
+
+Concurrent callers are serialized as the registered GPU path already was.
+Creation failures leave the job unexecuted and allow retry. Reentrant dispatch
+is rejected. After fork, the helper avoids inherited locks and uses the previous
+per-call large-stack dispatch behavior; actual HIP/GPU use after fork still
+needs platform validation. Shutdown joins the worker after the last submitted
+job. Callers must finish using the object before its destruction.
+
+The registered single-query path reuses host intermediates for top-k <= 4096;
+larger requests use local vectors released on return. Caller-visible results
+still use the caller's allocator and ownership rules. Before publishing results,
+the adaptor verifies in-range offsets, finite distances and distinct final
+external IDs. Unique offsets alone do not establish unique external IDs.
+Registered batches validate all rows before publishing any result. Rejected GPU
+results take the existing failure/fallback route; they do not establish that a
+formal run passed the required GPU path.
+
+CTest includes the real worker header, as well as a harness that extracts the
+actual anonymous adaptor helpers and batch entry points without rewriting their
+bodies. Only logging, time, allocator/filter interfaces and external cuVS APIs
+are test doubles. This covers snapshot ID mapping, fresh-process reload,
+malformed snapshots, stale data, filters, partial allocation failures and invalid
+GPU outputs; it does not compile the complete seekdb module or execute SQL.
+There is a separate CPU-disabled dispatch check.
+
+For an explicitly host-only dispatch diagnostic:
+
+```bash
+/tmp/seekdb-bridge-host/hipvs_worker_host_tests --dispatch-benchmark
+```
+
+Its JSON measures thread dispatch, not GPU kNN or contest speedup. The optional
+adaptor benchmark driver also uses CPU test doubles and the same candidate C
+bridge for both frozen/candidate adaptors, isolating host adaptor overhead.
+Actual benefit, GPU thread/context behavior, peak VRAM and the formal QPS/Recall
+limits still require the target AMD system. The CAGRA construction settings stay
+at V5 values; host diagnostics cannot establish the 14-point build speedup.
+
 ### GPU bridge and fresh-process snapshot probe
 
 The pure-standard-library probe can exercise a real GPU bridge before a full

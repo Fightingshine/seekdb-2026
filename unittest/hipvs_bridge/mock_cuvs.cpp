@@ -7,6 +7,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <map>
+#include <limits>
 #include <set>
 #include <vector>
 
@@ -187,6 +188,11 @@ cuvsError_t cuvsCagraSearch(cuvsResources_t owner, cuvsCagraSearchParams_t param
       distance[q * k + rank] = sorted[rank].first;
     }
   }
+  // Corrupt the final query, exercising validation before a batch publishes rows.
+  const long last = (nq - 1) * k;
+  if (fail(Failure::DuplicateNeighbor) && k > 1) ids[last + 1] = ids[last];
+  if (fail(Failure::OutOfRangeNeighbor)) ids[last] = static_cast<unsigned>(index->n);
+  if (fail(Failure::NanDistance)) distance[last] = std::numeric_limits<float>::quiet_NaN();
   ++stats.searches; return CUVS_SUCCESS;
 }
 

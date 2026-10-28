@@ -31,6 +31,8 @@
 #include <cstdio>
 #include <cstring>
 #include <pthread.h>
+#include <cmath>
+#include "cuvs_worker.h"
 #include "vsag/vsag.h"
 #include "vsag/errors.h"
 #include "vsag/dataset.h"
@@ -87,6 +89,11 @@ struct ObCuvsEntry {
   std::vector<int64_t> buf_ids_;// accumulated external vids from add_index
   size_t built_n_ = 0;          // #vectors present when cuVS was last (re)built
   bool vsag_ready_ = false;     // CPU fallback is built only when it is needed
+  // Protected by g_ob_cuvs_mu, like the index itself. Returned results still use
+  // the caller's allocator; only intermediate single-query buffers are reused.
+  std::vector<unsigned> query_offsets_;
+  std::vector<float> query_distances_;
+  std::vector<int64_t> checked_ids_;
 };
 static std::mutex g_ob_cuvs_mu;
 static std::map<void *, ObCuvsEntry *> g_ob_cuvs_reg;
@@ -135,6 +142,17 @@ static std::shared_ptr<void> ob_cuvs_wrap(void *handle) {
   if (handle == nullptr) { return std::shared_ptr<void>(); }
   return std::shared_ptr<void>(handle, [](void *h) { seekdb_cuvs_free(h); });
 }
+// Keep all GPU jobs on one reusable large-stack worker. Job arguments remain
+// owned by the synchronous caller; index/graph lifetime is unchanged.
+static bool ob_cuvs_run_job(CuvsWorker::Job job, void *arg) {
+#ifdef OB_BUILD_CUVS
+  static CuvsWorker worker;
+  return worker.run(job, arg);
+#else
+  (void)job; (void)arg;
+  return false;
+#endif
+}
 struct ObCuvsBuildJob {
   const float *base; long n; long dim; void *out;
 };
@@ -143,13 +161,10 @@ static void *ob_cuvs_build_job(void *arg) {
   j->out = seekdb_cuvs_build(j->base, j->n, j->dim);
   return nullptr;
 }
-// cuVS overflows the small OB worker/DDL stack, so builds run on a 32MB pthread.
+// cuVS overflows the small OB worker/DDL stack, so builds run on the reusable 32 MiB worker.
 static std::shared_ptr<void> ob_cuvs_build_big_stack(const float *base, long n, long dim) {
   ObCuvsBuildJob job{base, n, dim, nullptr};
-  pthread_t tid; pthread_attr_t attr; pthread_attr_init(&attr);
-  pthread_attr_setstacksize(&attr, 32UL * 1024 * 1024);
-  if (pthread_create(&tid, &attr, ob_cuvs_build_job, &job) == 0) { pthread_join(tid, nullptr); }
-  pthread_attr_destroy(&attr);
+  ob_cuvs_run_job(ob_cuvs_build_job, &job);
   return ob_cuvs_wrap(job.out);
 }
 static void ob_cuvs_register(void *key, const float *vectors, const int64_t *ids,
@@ -198,7 +213,7 @@ struct ObCuvsJob {
   bool need_build; std::vector<unsigned> *off; std::vector<float> *dst;
   int rc_; bool built_;
 };
-// Runs on a dedicated large-stack pthread: cuVS CAGRA build/search overflow the
+// Runs on the reusable large-stack worker: cuVS CAGRA build/search overflow the
 // small (~1.5MB) OB worker-thread stack.
 static void *ob_cuvs_job(void *arg) {
   ObCuvsJob *j = static_cast<ObCuvsJob *>(arg);
@@ -222,7 +237,7 @@ static void *ob_cuvs_job(void *arg) {
 }
 
 // [BATCH] Feed nq probe vectors to ONE cuVS call (nq>1). Same large-stack
-// pthread pattern as the single-query path (cuVS overflows the OB worker stack).
+// worker as the single-query path (cuVS overflows the OB worker stack).
 struct ObCuvsBatchJob {
   ObCuvsEntry *ent; const float *queries; long nq; long topk; size_t n;
   bool need_build; unsigned *off; float *dst; long served_; bool built_;
@@ -245,7 +260,7 @@ static void *ob_cuvs_batch_job(void *arg) {
 }
 
 // [BATCH one-shot] Build a CAGRA over raw base + batch-search nq queries + free,
-// all on a 32MB-stack pthread (cuVS overflows the small PL/worker stack). Used by
+// all on the reusable 32 MiB worker (cuVS overflows the small PL/worker stack). Used by
 // dbms_vector.batch_knn, which reads vectors from SQL (no add_index registry).
 struct ObCuvsRawBatchJob {
   const float *base; long n; long dim; const float *query; long nq; long topk;
@@ -263,32 +278,61 @@ static void *ob_cuvs_raw_batch_job(void *arg) {
   return nullptr;
 }
 
+// Cache at most a small query per index (roughly 64 KiB for these three
+// intermediates); large requests use local buffers released on return.
+static const size_t OB_CUVS_MAX_CACHED_TOPK = 4096;
 static const size_t OB_CUVS_MIN_PTS = 256;  // CAGRA needs a graph; below this -> VSAG
 
+// Validate the final external ID semantics, not merely distinct GPU offsets.
+// This is result integrity checking; all neighbor/distance computation stays GPU.
+template <typename MapId>
+static bool ob_cuvs_valid_results(const unsigned *offsets, const float *distances,
+                                  size_t count, size_t rows, MapId map_id,
+                                  std::vector<int64_t> &checked_ids) {
+  checked_ids.resize(count);
+  for (size_t i = 0; i < count; ++i) {
+    if (offsets[i] >= rows || !std::isfinite(distances[i])) { return false; }
+    checked_ids[i] = map_id(offsets[i]);
+  }
+  std::sort(checked_ids.begin(), checked_ids.end());
+  return std::adjacent_find(checked_ids.begin(), checked_ids.end()) == checked_ids.end();
+}
+
 static bool ob_cuvs_try_search(void *key, vsag::Allocator *alloc,
-                               const float *query, int /*dim*/, int64_t topk,
+                               const float *query, int dim, int64_t topk,
                                const float *&dist, const int64_t *&ids,
                                int64_t &result_size, void *filter, bool reverse_filter) {
-  if (topk <= 0) { return false; }
+  if (query == nullptr || topk <= 0) { return false; }
   std::lock_guard<std::mutex> guard(g_ob_cuvs_mu);
   auto it = g_ob_cuvs_reg.find(key);
   if (it == g_ob_cuvs_reg.end()) { return false; }
   ObCuvsEntry *ent = it->second;
   // Lazily (re)build the GPU CAGRA index when there are enough points and either
   // nothing is built yet or the buffer grew materially (>=2x). Build+search run on
-  // a 32MB-stack pthread (cuVS overflows the OB worker stack otherwise).
+  // the reusable 32 MiB worker (the OB worker stack is too small).
   const size_t n = ent->buf_ids_.size();
   const bool need_build =
       (n >= OB_CUVS_MIN_PTS && (ent->bridge_ == nullptr || n >= ent->built_n_ * 2));
-  std::vector<unsigned> off(topk);
-  std::vector<float> dst(topk);
+  if (dim != ent->dim_ || static_cast<uint64_t>(topk) > n ||
+      (!need_build && (ent->bridge_ == nullptr || ent->built_n_ != n))) { return false; }
+  std::vector<unsigned> large_off;
+  std::vector<float> large_dst;
+  std::vector<int64_t> large_checked_ids;
+  const bool cache_query = static_cast<uint64_t>(topk) <= OB_CUVS_MAX_CACHED_TOPK;
+  std::vector<unsigned> &off = cache_query ? ent->query_offsets_ : large_off;
+  std::vector<float> &dst = cache_query ? ent->query_distances_ : large_dst;
+  std::vector<int64_t> &checked_ids = cache_query ? ent->checked_ids_ : large_checked_ids;
+  off.resize(static_cast<size_t>(topk));
+  dst.resize(static_cast<size_t>(topk));
   ObCuvsJob job{ent, query, topk, static_cast<int>(ent->dim_), n, need_build, &off, &dst, -1, false};
-  pthread_t tid; pthread_attr_t attr; pthread_attr_init(&attr);
-  pthread_attr_setstacksize(&attr, 32UL * 1024 * 1024);
-  if (pthread_create(&tid, &attr, ob_cuvs_job, &job) == 0) { pthread_join(tid, nullptr); }
-  pthread_attr_destroy(&attr);
+  ob_cuvs_run_job(ob_cuvs_job, &job);
   if (job.built_) { ob_vsag_trace("cuvs_build", key, static_cast<long>(ent->dim_), static_cast<long>(n)); }
   if (ent->bridge_ == nullptr || job.rc_ != 0) { return false; }
+  if (!ob_cuvs_valid_results(off.data(), dst.data(), static_cast<size_t>(topk), ent->ids_.size(),
+                            [ent](unsigned offset) { return ent->ids_[offset]; }, checked_ids)) {
+    ob_vsag_trace("cuvs_invalid_result", key, topk, static_cast<long>(n));
+    return false;
+  }
   // Post-filter: cuVS returned UNFILTERED top-k. Apply the query's row filter
   // (WHERE predicate / deleted rows) with the SAME semantics VSAG uses: a row is
   // valid iff reverse_filter ? test(vid) : !test(vid). If ANY of the top-k is
@@ -326,7 +370,11 @@ struct ObCuvsSnapshotFile {
   char path_[64] = {};
   ObCuvsSnapshotFile() {
     if (file_ != nullptr) {
+#ifdef __APPLE__
+      ::snprintf(path_, sizeof(path_), "/dev/fd/%d", ::fileno(file_));
+#else
       ::snprintf(path_, sizeof(path_), "/proc/self/fd/%d", ::fileno(file_));
+#endif
     }
   }
   ~ObCuvsSnapshotFile() { if (file_ != nullptr) { ::fclose(file_); } }
@@ -347,13 +395,7 @@ static void *ob_cuvs_snapshot_job(void *arg) {
   return nullptr;
 }
 static bool ob_cuvs_snapshot_big_stack(ObCuvsSnapshotJob &job) {
-  pthread_t thread;
-  pthread_attr_t attr;
-  if (pthread_attr_init(&attr) != 0) { return false; }
-  int rc = pthread_attr_setstacksize(&attr, 32UL * 1024 * 1024);
-  if (rc == 0) { rc = pthread_create(&thread, &attr, ob_cuvs_snapshot_job, &job); }
-  pthread_attr_destroy(&attr);
-  return rc == 0 && pthread_join(thread, nullptr) == 0 && job.rc_ == 0;
+  return ob_cuvs_run_job(ob_cuvs_snapshot_job, &job) && job.rc_ == 0;
 }
 
 static bool ob_cuvs_write(std::ostream &out, const void *data, size_t bytes) {
@@ -486,6 +528,7 @@ static int ob_cuvs_deserialize(void *key, int expected_dim, std::istream &in) {
       }
       ObCuvsSnapshotJob job{graph.path_, nullptr, static_cast<long>(n), dim32, true, -1};
       if (graph.file_ == nullptr || remaining != 0 || ::fflush(graph.file_) != 0 ||
+          ::fseeko(graph.file_, 0, SEEK_SET) != 0 ||
           !ob_cuvs_snapshot_big_stack(job)) {
         delete ent;
         ret = OB_ERR_VSAG_RETURN_ERROR;
@@ -2082,16 +2125,26 @@ long cuvs_knn_search_batch(void *key, const float *queries, long nq, long topk,
   const size_t n = ent->buf_ids_.size();
   const bool need_build =
       (n >= OB_CUVS_MIN_PTS && (ent->bridge_ == nullptr || n >= ent->built_n_ * 2));
+  if (static_cast<uint64_t>(topk) > n ||
+      static_cast<uint64_t>(nq) > std::numeric_limits<size_t>::max() / sizeof(float) / static_cast<uint64_t>(topk) ||
+      (!need_build && (ent->bridge_ == nullptr || ent->built_n_ != n))) { return 0; }
   std::vector<unsigned> off(static_cast<size_t>(nq) * topk);
   std::vector<float> dst(static_cast<size_t>(nq) * topk);
   ObCuvsBatchJob job{ent, queries, nq, topk, n, need_build,
                      off.data(), dst.data(), 0, false};
-  pthread_t tid; pthread_attr_t attr; pthread_attr_init(&attr);
-  pthread_attr_setstacksize(&attr, 32UL * 1024 * 1024);
-  if (pthread_create(&tid, &attr, ob_cuvs_batch_job, &job) == 0) { pthread_join(tid, nullptr); }
-  pthread_attr_destroy(&attr);
+  ob_cuvs_run_job(ob_cuvs_batch_job, &job);
   if (job.built_) { ob_vsag_trace("cuvs_batch_build", key, static_cast<long>(ent->dim_), static_cast<long>(n)); }
   if (job.served_ != nq) { return 0; }
+  std::vector<int64_t> large_checked_ids;
+  std::vector<int64_t> &checked_ids = static_cast<uint64_t>(topk) <= OB_CUVS_MAX_CACHED_TOPK
+                                      ? ent->checked_ids_ : large_checked_ids;
+  // Check every row before writing any caller-visible result.
+  for (long q = 0; q < nq; ++q) {
+    const size_t start = static_cast<size_t>(q) * topk;
+    if (!ob_cuvs_valid_results(off.data() + start, dst.data() + start, static_cast<size_t>(topk),
+                              ent->ids_.size(), [ent](unsigned offset) { return ent->ids_[offset]; },
+                              checked_ids)) { return 0; }
+  }
   for (long q = 0; q < nq; ++q) {
     for (long i = 0; i < topk; ++i) {
       const size_t p = static_cast<size_t>(q) * topk + i;
@@ -2107,7 +2160,7 @@ long cuvs_knn_search_batch(void *key, const float *queries, long nq, long topk,
 // [hipVS/cuVS] One-shot RAW batch ANN for dbms_vector.batch_knn: build CAGRA over
 // base (n x dim, row-major f32), batch-search nq queries in ONE GPU call, free.
 // out_ids/out_dist are caller-allocated [nq*topk]; out_ids get cuVS ROW OFFSETS
-// (0..n-1). Runs on a 32MB pthread. Returns nq on success, 0 on failure/disabled.
+// (0..n-1). Runs on the reusable 32 MiB worker. Returns nq on success, 0 on failure/disabled.
 long cuvs_batch_knn(const float *base, long n, long dim,
                     const float *query, long nq, long topk,
                     unsigned int *out_ids, float *out_dist)
@@ -2115,11 +2168,18 @@ long cuvs_batch_knn(const float *base, long n, long dim,
   if (!ob_cuvs_enabled()) { return 0; }
   if (base == nullptr || query == nullptr || out_ids == nullptr ||
       out_dist == nullptr || n <= 0 || dim <= 0 || nq <= 0 || topk <= 0) { return 0; }
+  if (topk > n || static_cast<uint64_t>(nq) > std::numeric_limits<size_t>::max() / sizeof(float) / static_cast<uint64_t>(topk)) { return 0; }
   ObCuvsRawBatchJob job{base, n, dim, query, nq, topk, out_ids, out_dist, 0};
-  pthread_t tid; pthread_attr_t attr; pthread_attr_init(&attr);
-  pthread_attr_setstacksize(&attr, 32UL * 1024 * 1024);
-  if (pthread_create(&tid, &attr, ob_cuvs_raw_batch_job, &job) == 0) { pthread_join(tid, nullptr); }
-  pthread_attr_destroy(&attr);
+  ob_cuvs_run_job(ob_cuvs_raw_batch_job, &job);
+  if (job.served_ == nq) {
+    std::vector<int64_t> checked_ids;
+    for (long q = 0; q < nq; ++q) {
+      const size_t start = static_cast<size_t>(q) * topk;
+      if (!ob_cuvs_valid_results(out_ids + start, out_dist + start, static_cast<size_t>(topk),
+                                static_cast<size_t>(n), [](unsigned offset) { return static_cast<int64_t>(offset); },
+                                checked_ids)) { return 0; }
+    }
+  }
   ob_vsag_trace("cuvs_raw_batch", base, nq, topk);
   return job.served_;
 }

@@ -4,7 +4,8 @@
 enum class Failure {
   None, Resources, IndexParams, Index, Build, Allocate, SearchParams, Search, Free,
   ResourcesAfterCreate, IndexParamsAfterCreate, IndexAfterCreate, SearchParamsAfterCreate,
-  AllocateAfterCreate, Serialize, Deserialize, DeserializeAfterLoad, GetSize, GetDims
+  AllocateAfterCreate, Serialize, Deserialize, DeserializeAfterLoad, GetSize, GetDims,
+  DuplicateNeighbor, OutOfRangeNeighbor, NanDistance
 };
 struct MockStats {
   int resources = 0, index_params = 0, indexes = 0, search_params = 0;
