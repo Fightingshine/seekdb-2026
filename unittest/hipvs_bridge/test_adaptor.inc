@@ -34,12 +34,12 @@ std::string create_snapshot(void *key) {
   CHECK(ob_cuvs_serialize(key, stream, rc) && rc == OB_SUCCESS);
   CHECK(mock_stats().builds >= 1);
   const std::string result = stream.str();
-  CHECK(result.compare(0, 8, "OBCUVS03") == 0);
+  CHECK(result.compare(0, 8, "OBCUVS04") == 0);
   return result;
 }
 void load_snapshot(void *key, const std::string &snapshot) {
   std::istringstream stream(snapshot, std::ios::binary); char magic[8]; stream.read(magic, 8);
-  CHECK(ob_cuvs_deserialize(key, 3, stream, ob_cuvs_snapshot_version(magic) == 3) == OB_SUCCESS);
+  CHECK(ob_cuvs_deserialize(key, 3, stream, ob_cuvs_snapshot_version(magic)) == OB_SUCCESS);
   CHECK(ob_cuvs_marked(key));
 }
 void lifecycle() {
@@ -156,16 +156,16 @@ void malformed_snapshots() {
   std::string snapshot = create_snapshot(&key); ob_cuvs_erase(&key); check_clean();
   for (std::size_t cut : {std::size_t(8), std::size_t(15), std::size_t(31), snapshot.size() - 1}) {
     std::istringstream stream(snapshot.substr(8, cut - 8), std::ios::binary);
-    CHECK(ob_cuvs_deserialize(&key, 3, stream, true) != OB_SUCCESS); check_clean();
+    CHECK(ob_cuvs_deserialize(&key, 3, stream, 4) != OB_SUCCESS); check_clean();
   }
   std::istringstream wrong_dim(snapshot.substr(8), std::ios::binary);
-  CHECK(ob_cuvs_deserialize(&key, 4, wrong_dim, true) != OB_SUCCESS); check_clean();
-  for (int field : {8, 16, 20, 24, 32 + rows * (8 + 3 * 4)}) {
+  CHECK(ob_cuvs_deserialize(&key, 4, wrong_dim, 4) != OB_SUCCESS); check_clean();
+  for (int field : {8, 16, 20, 24, 32 + rows * (8 + 3 * 2)}) {
     std::string corrupt = snapshot;
     const uint32_t bad = UINT32_MAX;
     std::memcpy(&corrupt[field], &bad, sizeof(bad));
     std::istringstream stream(corrupt.substr(8), std::ios::binary);
-    CHECK(ob_cuvs_deserialize(&key, 3, stream, true) != OB_SUCCESS); check_clean();
+    CHECK(ob_cuvs_deserialize(&key, 3, stream, 4) != OB_SUCCESS); check_clean();
   }
 }
 void compact_and_legacy_snapshots() {
@@ -192,8 +192,8 @@ void compact_and_legacy_snapshots() {
   std::ostringstream compact(std::ios::binary); int rc = 99;
   CHECK(ob_cuvs_serialize(&key, compact, rc) && rc == OB_SUCCESS);
   const auto snapshot = compact.str();
-  CHECK(snapshot.size() == 32 + rows * (8 + 3 * 4 + 128 * 4));
-  CHECK(snapshot.compare(0, 8, "OBCUVS03") == 0);
+  CHECK(snapshot.size() == 32 + rows * (8 + 3 * 2 + 128 * 4));
+  CHECK(snapshot.compare(0, 8, "OBCUVS04") == 0);
   ob_cuvs_erase(&key); check_clean();
   mock_reset(); load_snapshot(&key, snapshot); query_ok(&key);
   std::ostringstream roundtrip(std::ios::binary);
@@ -225,6 +225,29 @@ void multi_chunk_snapshot() {
   CHECK(ob_cuvs_serialize(&key, restored, rc) && rc == OB_SUCCESS && restored.str() == snapshot);
   CHECK(!mock_stats().builds && mock_stats().graph_restores == 1);
   ob_cuvs_erase(&key); check_clean();
+}
+void lossless_snapshot_values() {
+  // Finite FP16-range values can round or underflow. Restore the original FP32
+  // bytes rather than accepting a merely finite approximation after restart.
+  for (const float value : {0.1f, 1.0001f, 1.0e-8f, 70000.0f, -90000.0f,
+                            65504.0f, 0x1p-24f, -0.0f}) {
+    mock_reset(); int key = 0;
+    auto vectors = data(); auto ids = labels();
+    vectors[1] = value;
+    ob_cuvs_add(&key, vectors.data(), ids.data(), 3, rows);
+    std::ostringstream out(std::ios::binary); int rc = 99;
+    CHECK(ob_cuvs_serialize(&key, out, rc) && rc == OB_SUCCESS);
+    const auto snapshot = out.str();
+    const bool exact_half = value == 65504.0f || value == 0x1p-24f || value == 0.0f;
+    CHECK(snapshot.compare(0, 8, exact_half ? "OBCUVS04" : "OBCUVS03") == 0);
+    ob_cuvs_erase(&key); check_clean(); mock_reset();
+    load_snapshot(&key, snapshot);
+    const auto &restored = g_ob_cuvs_reg[&key]->buf_vecs_;
+    CHECK(restored.size() == vectors.size());
+    CHECK(std::memcmp(restored.data(), vectors.data(), vectors.size() * sizeof(float)) == 0);
+    CHECK(mock_stats().builds == 0 && mock_stats().graph_restores == 1);
+    ob_cuvs_erase(&key); check_clean();
+  }
 }
 void fresh_process_reload(const char *program) {
   mock_reset(); int key = 0;
@@ -262,6 +285,7 @@ int main(int argc, char **argv) {
   malformed_snapshots(); std::puts("PASS adaptor_malformed_snapshots");
   compact_and_legacy_snapshots(); std::puts("PASS adaptor_compact_and_legacy_snapshots");
   multi_chunk_snapshot(); std::puts("PASS adaptor_multi_chunk_snapshot");
+  lossless_snapshot_values(); std::puts("PASS adaptor_lossless_snapshot_values");
   fresh_process_reload(argv[0]); std::puts("PASS adaptor_fresh_process_reload");
   std::puts("Actual adaptor helper bodies + fake external APIs; no seekdb/SQL/GPU validation.");
 }

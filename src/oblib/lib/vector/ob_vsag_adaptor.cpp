@@ -378,8 +378,8 @@ static int ob_cuvs_snapshot_version(const char *magic) {
          0 == memcmp(magic, OB_CUVS_FP16_MAGIC, 8) ? 4 : 0;
 }
 
-// Portable IEEE-754 binary32 <-> binary16 conversion. The snapshot keeps the
-// original FP32 vectors in GPU/search paths; only the on-disk payload is FP16.
+// Portable IEEE-754 binary32 <-> binary16 conversion. New snapshots use FP16
+// only when every component round-trips exactly, including the sign of zero.
 static uint16_t f32_to_f16_bits(float f) {
   uint32_t x = 0;
   memcpy(&x, &f, sizeof(x));
@@ -551,13 +551,19 @@ static bool ob_cuvs_serialize(void *key, std::ostream &out, int &ret) {
   const int32_t dim32 = ent->dim_;
   const int32_t degree32 = static_cast<int32_t>(job.degree);
   const int64_t n64 = static_cast<int64_t>(n);
-  // FP16 payload is only valid for finite values in the binary16 range.
-  // Fall back to the FP32 OBCUVS03 layout for large or non-finite inputs so a
-  // restart restores the original values exactly.
+  // Persist exactly the dataset used to build/search the graph. Range checks
+  // alone allow rounding and underflow to change nearest neighbors on reload.
+  // Use the compact payload only when it is lossless; retain OBCUVS04 reading
+  // for snapshots written by earlier versions.
   bool fp16_safe = true;
   for (size_t i = 0; i < ent->buf_vecs_.size(); ++i) {
     const float v = ent->buf_vecs_[i];
     if (!std::isfinite(v) || std::fabs(v) > 65504.0f) {
+      fp16_safe = false;
+      break;
+    }
+    const float restored = f16_bits_to_f32(f32_to_f16_bits(v));
+    if (0 != std::memcmp(&v, &restored, sizeof(v))) {
       fp16_safe = false;
       break;
     }

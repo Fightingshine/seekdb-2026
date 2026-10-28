@@ -154,10 +154,10 @@ cuvsError_t cuvsCagraBuild(cuvsResources_t owner, cuvsCagraIndexParams_t params,
   require(resources.count(owner) && params && index);
   tensor(dataset, kDLCPU, kDLFloat);
   const std::size_t dim = dataset->dl_tensor.shape[1];
-  const std::size_t degree = dim > 128 ? 144 : 128;
+  const std::size_t degree = dim > 128 ? 64 : 32;
   require(params->build_algo == NN_DESCENT && params->graph_degree == degree
-          && params->intermediate_graph_degree == 2 * degree
-          && params->nn_descent_niter == (dim > 128 ? 20 : 5));
+          && params->intermediate_graph_degree == 64u
+          && params->nn_descent_niter == (dim > 128 ? 3 : 5));
   if (fail(Failure::Build)) return CUVS_ERROR;
   stats.last_build_algo = (int)params->build_algo;
   stats.last_graph_degree = params->graph_degree;
@@ -188,7 +188,7 @@ cuvsError_t cuvsCagraSearch(cuvsResources_t owner, cuvsCagraSearchParams_t param
   tensor(queries, kDLCUDA, kDLFloat); tensor(neighbors, kDLCUDA, kDLUInt);
   tensor(distances, kDLCUDA, kDLFloat);
   const long nq = queries->dl_tensor.shape[0], k = neighbors->dl_tensor.shape[1];
-  const std::size_t itopk_floor = index->dim <= 128 ? 256 : 512;
+  const std::size_t itopk_floor = index->dim <= 128 ? 512 : 16384;
   const auto expected_itopk = std::max(params->initial_itopk_size,
                                      std::max(itopk_floor, std::size_t(k) * 4));
   require(params->itopk_size == expected_itopk && params->search_width == 4

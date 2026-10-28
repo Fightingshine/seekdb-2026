@@ -189,19 +189,22 @@ void mixed_shapes_and_release_retry()
   no_leaks();
 #endif
 }
-void v5_search_parameters()
+void adaptive_search_parameters()
 {
-  for (std::size_t initial : {std::size_t(64), std::size_t(1024)}) {
+  for (const long dim : {3L, 128L, 129L, 256L})
+  for (std::size_t initial : {std::size_t(64), std::size_t(1024), std::size_t(32768)}) {
     mock_reset(); mock_default_itopk(initial);
-    std::vector<float> vectors(600, 0);
-    for (int row = 0; row < 200; ++row) vectors[row * 3] = float(row);
-    void* handle = seekdb_cuvs_build(vectors.data(), 200, 3);
+    const long rows = dim > 128 ? 5000 : 200;
+    std::vector<float> vectors(rows * dim, 0);
+    for (int row = 0; row < rows; ++row) vectors[row * dim] = float(row);
+    void* handle = seekdb_cuvs_build(vectors.data(), rows, dim);
     CHECK(handle);
-    const float value[] = {120.25f, 0, 0};
-    std::vector<unsigned> ids(200); std::vector<float> distances(200);
-    for (long k : {200L, 2L, 200L, 1L}) {
-      CHECK(seekdb_cuvs_search(handle, value, 1, k, ids.data(), distances.data()) == 0);
-      const std::size_t requested = k == 200 ? 800 : 256;
+    std::vector<float> value(dim, 0); value[0] = 120.25f;
+    std::vector<unsigned> ids(rows); std::vector<float> distances(rows);
+    for (long k : {rows, 2L, rows, 1L}) {
+      CHECK(seekdb_cuvs_search(handle, value.data(), 1, k, ids.data(), distances.data()) == 0);
+      const std::size_t floor = dim <= 128 ? 512 : 16384;
+      const std::size_t requested = std::max(floor, std::size_t(k) * 4);
       CHECK(mock_stats().last_itopk_size == (initial > requested ? initial : requested));
       CHECK(mock_stats().last_search_width == 4 && ids[0] == 120);
       CHECK(mock_stats().last_search_algo == MULTI_CTA);
@@ -349,7 +352,7 @@ void graph_snapshot_contract()
 
 void build_profile_by_dimension()
 {
-  for (const long dim : {128L, 256L}) {
+  for (const long dim : {128L, 129L, 256L}) {
     mock_reset();
     std::vector<float> data(16 * dim, 0.0f);
     for (long row = 0; row < 16; ++row) data[row * dim + row % dim] = 1.0f;
@@ -359,9 +362,9 @@ void build_profile_by_dimension()
     const bool high = dim > 128;
     CHECK(s.builds == 1);
     CHECK(s.last_build_algo == NN_DESCENT);
-    CHECK(s.last_graph_degree == (high ? 144u : 128u));
-    CHECK(s.last_intermediate_graph_degree == (high ? 288u : 256u));
-    CHECK(s.last_nn_descent_niter == (high ? 20u : 5u));
+    CHECK(s.last_graph_degree == (high ? 64u : 32u));
+    CHECK(s.last_intermediate_graph_degree == 64u);
+    CHECK(s.last_nn_descent_niter == (high ? 3u : 5u));
     seekdb_cuvs_free(handle); no_leaks();
   }
 }
@@ -387,7 +390,7 @@ int main(int argc, char** argv)
   mixed_shapes_and_release_retry(); std::puts("PASS mixed_shapes_and_release_retry");
   invalid_shapes(); std::puts("PASS invalid_shapes");
   build_profile_by_dimension(); std::puts("PASS build_profile_by_dimension");
-  v5_search_parameters(); std::puts("PASS v5_search_parameters");
+  adaptive_search_parameters(); std::puts("PASS adaptive_search_parameters");
   snapshot_roundtrip_and_failures(); std::puts("PASS snapshot_roundtrip_and_failures");
 #ifndef SEEKDB_TEST_LEGACY_BRIDGE
   graph_snapshot_contract(); std::puts("PASS graph_snapshot_contract");

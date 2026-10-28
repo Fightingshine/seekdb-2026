@@ -5,9 +5,24 @@ Status: **Phase 1 implemented and review-gated** on AMD `gfx1100` with ROCm
 validation assets. Historical feasibility experiments remain available in Git
 history rather than in the product-facing tree.
 
-The local V5 candidate described below has host-only contract coverage. The
-upstream integration status above is not a claim that this candidate has passed
-ROCm compilation, GPU execution, SQL integration, or performance validation.
+The R11 development candidate uses a joint build/search budget. For dimensions
+up to 128 it builds a 32/64-degree NN-Descent graph with at most 5 iterations;
+higher dimensions use 64/64 degrees and at most 3 iterations. MULTI_CTA
+search keeps at least 512/16384 intermediate candidates respectively, or four
+times top-k when larger, while respecting a larger library default. This
+frontier is recomputed per request rather than inherited from a preceding query.
+
+New snapshots use the OBCUVS04 FP16 payload only when every finite FP32 component
+round-trips bit-for-bit, including signed zero. Other inputs use the OBCUVS03
+FP32 payload. Both preserve the existing graph and external IDs; OBCUVS02/03/04
+remain readable. Previously written lossy OBCUVS04 data cannot recover discarded
+precision. The precision guarantee applies to newly written snapshots.
+
+Public-data development measurements do not certify the organizer's Hidden
+dataset or constitute a platform score. Benchmarks must include full frozen V5
+and fresh candidate builds, the first SQL query, and single-row Recall@10/@100.
+Report exact-distance ties separately instead of attributing arbitrary tied-ID
+differences entirely to graph quality.
 
 ## Scope
 
@@ -53,6 +68,8 @@ seekdb_cuvs_free
 seekdb_cuvs_cagra_knn
 seekdb_cuvs_serialize
 seekdb_cuvs_deserialize
+seekdb_cuvs_copy_graph
+seekdb_cuvs_from_graph
 ```
 
 Build seekdb with the resulting library:
@@ -137,40 +154,16 @@ The no-GPU DDL contract remains covered by
 
 This candidate is based on frozen V5 commit
 `634888d9b037153fa143d2c913ba4b25503e1d62`. It retains the original six bridge
-APIs and reads V5 `OBCUVS02` snapshots. New seekdb snapshots use `OBCUVS03`, with
-one original FP32 dataset, the external IDs and the unchanged GPU graph.
-Build parameters are dimension-aware: 128D data uses NN_DESCENT with graph
-degree 128, intermediate degree 256 and 5 iterations; data above 128D uses
-degree 144, intermediate degree 288 and 20 iterations. The wider graph and
-larger iteration budget are selected for higher-dimensional recall. Search
-uses `MULTI_CTA`, a dimension-aware floor (`itopk_size = max(fresh_default,
-256, 4 * topk)` at <=128D and `max(fresh_default, 512, 4 * topk)` above 128D),
-and `search_width` 4. Reusing a parameter object must not retain a larger
-previous request's `itopk_size`.
+APIs and reads V5 `OBCUVS02` snapshots. The two graph-copy/restore exports
+support compact snapshots without duplicate FP32 payloads or an intermediate
+cuVS snapshot file. The current graph/search profiles and exact snapshot
+encoding rule are described above.
 
-Development measurements on a W7900D (ROCm 7.2.4, fixed hipVS commit, 250K
-rows) compare the candidate with the unmodified V5 bridge on the same host:
-
-| Dataset | Profile | Build | vs V5 | Recall@10 | Recall@100 |
-| --- | --- | ---: | ---: | ---: | ---: |
-| SIFT 250K, 128D | 128/256/5, itopk 256, MULTI_CTA | 9.02 s | 5.07x | 0.999902 | 0.999727 |
-| V5, SIFT 250K, 128D | 128/256/100, itopk 512, default | 45.73 s | 1.00x | 1.00000 | 0.99999 |
-| 256D random proxy | 144/288/20, itopk 512, MULTI_CTA | 16.87 s | 2.30x | 0.916016 | 0.858086 |
-| V5, 256D random proxy | 128/256/100, itopk 512, default | 38.83 s | 1.00x | 0.896875 | 0.825937 |
-
-The weighted build speedup is about 3.15x, which would saturate the 14-point
-construction score if it transfers to the organizer's paired run. Single-row
-bridge Top-10/Top-100 QPS was 1557/1546 vs 372/372 on SIFT and 1413/1407 vs
-275/275 on the 256D proxy; the weighted query ratio is about 4.8x, far above
-the 1.5x query-score cap. Real SQL QPS includes a large fixed executor cost
-and is not measured yet, so the query score is not proven.
-
-If both bridge ratios transferred unchanged, the development estimate would be
-20/20. That is an upper bound: the 256D proxy is synthetic, not Hidden250K, the
-host is the 16-core/64GiB development quota rather than the official
-24-core/96GB configuration, and V5 build times here are slower than the
-organizer's 20-27 s reference. The paired official GPU run, SQL path, VRAM and
-Hidden250K recall remain required before any score claim.
+Benchmark each new graph independently. SQL construction includes scanning,
+auxiliary DDL, transfers, graph creation, snapshot writing, and the first query.
+Bridge-only speedups omit those fixed costs. Use alternating same-environment
+pairs, and bind source plus observer/bridge binary hashes to the results. A
+public development proxy cannot certify Hidden recall or a contest score.
 
 The bridge reuses one 256-byte-aligned scratch allocation per handle, containing
 FP32 queries, uint32 neighbor offsets and FP32 distances. A grow releases the old
@@ -193,8 +186,9 @@ ctest --test-dir /tmp/seekdb-bridge-host --output-on-failure
 
 The native targets cover default/small cache limits, 500 changing query shapes
 and inputs, byte layout, all result-copy failures, partial-create cleanup,
-repeated free failures, overflow rejection, V5 parameter equivalence across
-large/small top-k, and snapshot shape/failure/reload ownership. The mock snapshot
+repeated free failures, overflow rejection, dimension boundaries and parameter resets across
+large/small top-k, and snapshot shape/failure/reload ownership. The adaptor tests
+verify fractional values, FP16 underflow/overflow, and signed-zero preservation. The mock snapshot
 format is explicitly `HOSTMOCK`; it is not the real cuVS format. Allocation-count
 mode reports calls from 100 small bridge queries only, not hipVS internal work.
 `BRIDGE_TEST_SOURCE` plus `BRIDGE_TEST_LEGACY_ABI=ON` can select an unmodified V5
