@@ -188,8 +188,9 @@ cuvsError_t cuvsCagraSearch(cuvsResources_t owner, cuvsCagraSearchParams_t param
   tensor(queries, kDLCUDA, kDLFloat); tensor(neighbors, kDLCUDA, kDLUInt);
   tensor(distances, kDLCUDA, kDLFloat);
   const long nq = queries->dl_tensor.shape[0], k = neighbors->dl_tensor.shape[1];
+  const std::size_t itopk_floor = index->dim <= 128 ? 256 : 512;
   const auto expected_itopk = std::max(params->initial_itopk_size,
-                                     std::max(std::size_t(512), std::size_t(k) * 4));
+                                     std::max(itopk_floor, std::size_t(k) * 4));
   require(params->itopk_size == expected_itopk && params->search_width == 4);
   stats.last_itopk_size = params->itopk_size; stats.last_search_width = params->search_width;
   require(queries->dl_tensor.shape[1] == index->dim && neighbors->dl_tensor.shape[0] == nq

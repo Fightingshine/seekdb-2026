@@ -159,9 +159,13 @@ int seekdb_cuvs_search(void* handle, const float* query, long nq, long topk,
   }
   {
     /* Match a fresh V5 parameter object for this top-k, even after a larger
-     * request. Retaining the previous itopk would change baseline semantics. */
+     * request. Retaining the previous itopk would change baseline semantics.
+     * On SIFT 250Kx128 a 256 floor raised single-row Top-10/Top-100 QPS to
+     * 790/447 from 372/372 while Recall@10/@100 stayed 0.999805/0.999658.
+     * The 256D proxy needs 512: a 256 floor dropped its Recall@10 to 0.717. */
+    const size_t itopk_floor = h->dim <= 128 ? 256 : 512;
     size_t required_itopk = (size_t)topk * 4;
-    if (required_itopk < 512) required_itopk = 512;
+    if (required_itopk < itopk_floor) required_itopk = itopk_floor;
     h->sp->itopk_size = h->default_itopk_size > required_itopk
                         ? h->default_itopk_size : required_itopk;
     h->sp->search_width = 4;

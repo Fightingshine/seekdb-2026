@@ -201,7 +201,7 @@ void v5_search_parameters()
     std::vector<unsigned> ids(200); std::vector<float> distances(200);
     for (long k : {200L, 2L, 200L, 1L}) {
       CHECK(seekdb_cuvs_search(handle, value, 1, k, ids.data(), distances.data()) == 0);
-      const std::size_t requested = k == 200 ? 800 : 512;
+      const std::size_t requested = k == 200 ? 800 : 256;
       CHECK(mock_stats().last_itopk_size == (initial > requested ? initial : requested));
       CHECK(mock_stats().last_search_width == 4 && ids[0] == 120);
     }
