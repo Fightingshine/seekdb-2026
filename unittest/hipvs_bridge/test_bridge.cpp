@@ -204,6 +204,7 @@ void v5_search_parameters()
       const std::size_t requested = k == 200 ? 800 : 256;
       CHECK(mock_stats().last_itopk_size == (initial > requested ? initial : requested));
       CHECK(mock_stats().last_search_width == 4 && ids[0] == 120);
+      CHECK(mock_stats().last_search_algo == MULTI_CTA);
     }
     CHECK(mock_stats().search_param_creates == 1);
     seekdb_cuvs_free(handle); no_leaks();

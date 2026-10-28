@@ -143,33 +143,34 @@ Build parameters are dimension-aware: 128D data uses NN_DESCENT with graph
 degree 128, intermediate degree 256 and 5 iterations; data above 128D uses
 degree 144, intermediate degree 288 and 20 iterations. The wider graph and
 larger iteration budget are selected for higher-dimensional recall. Search
-also uses a dimension-aware floor: `itopk_size = max(fresh_default, 256,
-4 * topk)` at <=128D and `max(fresh_default, 512, 4 * topk)` above 128D, with
-`search_width` 4. Reusing a parameter object must not retain a larger previous
-request's `itopk_size`.
+uses `MULTI_CTA`, a dimension-aware floor (`itopk_size = max(fresh_default,
+256, 4 * topk)` at <=128D and `max(fresh_default, 512, 4 * topk)` above 128D),
+and `search_width` 4. Reusing a parameter object must not retain a larger
+previous request's `itopk_size`.
 
 Development measurements on a W7900D (ROCm 7.2.4, fixed hipVS commit, 250K
 rows) compare the candidate with the unmodified V5 bridge on the same host:
 
 | Dataset | Profile | Build | vs V5 | Recall@10 | Recall@100 |
 | --- | --- | ---: | ---: | ---: | ---: |
-| SIFT 250K, 128D | 128/256/5, itopk 256 | 8.75 s | 5.23x | 1.00000 | 0.999883 |
-| V5, SIFT 250K, 128D | 128/256/100, itopk 512 | 45.73 s | 1.00x | 1.00000 | 0.99999 |
-| 256D random proxy | 144/288/20, itopk 512 | 16.95 s | 2.29x | 0.901953 | 0.845742 |
-| V5, 256D random proxy | 128/256/100, itopk 512 | 38.83 s | 1.00x | 0.896875 | 0.825937 |
+| SIFT 250K, 128D | 128/256/5, itopk 256, MULTI_CTA | 9.02 s | 5.07x | 0.999902 | 0.999727 |
+| V5, SIFT 250K, 128D | 128/256/100, itopk 512, default | 45.73 s | 1.00x | 1.00000 | 0.99999 |
+| 256D random proxy | 144/288/20, itopk 512, MULTI_CTA | 16.87 s | 2.30x | 0.916016 | 0.858086 |
+| V5, 256D random proxy | 128/256/100, itopk 512, default | 38.83 s | 1.00x | 0.896875 | 0.825937 |
 
-The weighted build speedup is about 3.19x, which would saturate the 14-point
+The weighted build speedup is about 3.15x, which would saturate the 14-point
 construction score if it transfers to the organizer's paired run. Single-row
-bridge Top-10/Top-100 QPS was 790/447 vs 372/372 on SIFT (about 1.60x
-geometric) and 261/275 vs 275/275 on the 256D proxy. If those bridge ratios
-transferred unchanged, the weighted query speedup would be about 1.17x;
-real SQL QPS includes a large fixed executor cost and is not measured yet.
+bridge Top-10/Top-100 QPS was 1557/1546 vs 372/372 on SIFT and 1413/1407 vs
+275/275 on the 256D proxy; the weighted query ratio is about 4.8x, far above
+the 1.5x query-score cap. Real SQL QPS includes a large fixed executor cost
+and is not measured yet, so the query score is not proven.
 
-These are bridge-level numbers: the 256D proxy is synthetic, not Hidden250K,
-the host is not the official 24-core/96GB configuration, and V5 build times
-here are slower than the organizer's 20-27 s reference. The paired official
-GPU run, SQL path, VRAM and Hidden250K recall remain required before any score
-claim.
+If both bridge ratios transferred unchanged, the development estimate would be
+20/20. That is an upper bound: the 256D proxy is synthetic, not Hidden250K, the
+host is the 16-core/64GiB development quota rather than the official
+24-core/96GB configuration, and V5 build times here are slower than the
+organizer's 20-27 s reference. The paired official GPU run, SQL path, VRAM and
+Hidden250K recall remain required before any score claim.
 
 The bridge reuses one 256-byte-aligned scratch allocation per handle, containing
 FP32 queries, uint32 neighbor offsets and FP32 distances. A grow releases the old

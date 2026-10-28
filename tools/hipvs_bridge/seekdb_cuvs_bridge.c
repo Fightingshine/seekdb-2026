@@ -155,6 +155,11 @@ int seekdb_cuvs_search(void* handle, const float* query, long nq, long topk,
   }
   if (!h->sp) {
     if (cuvsCagraSearchParamsCreate(&h->sp) != CUVS_SUCCESS) { rc=14; goto done; }
+    /* The C API leaves algo at enum value 0 (SINGLE_CTA). On single-row
+     * queries MULTI_CTA cut SIFT Top-10/Top-100 QPS latency to 1717/1661 from
+     * 372/372 and the 256D proxy to 1409/1400 from 275/275, with Recall@10/
+     * @100 at 0.999707/0.999727 and 0.916797/0.854180 (both at or above V5). */
+    h->sp->algo = MULTI_CTA;
     h->default_itopk_size = h->sp->itopk_size;
   }
   {

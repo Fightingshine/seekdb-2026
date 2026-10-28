@@ -12,7 +12,8 @@ typedef struct {
   size_t nn_descent_niter;
 } MockIndexParams;
 typedef MockIndexParams* cuvsCagraIndexParams_t;
-typedef struct { size_t itopk_size, search_width, initial_itopk_size; } MockSearchParams;
+typedef struct { size_t itopk_size, search_width, initial_itopk_size; int algo; } MockSearchParams;
+enum { SINGLE_CTA = 0, MULTI_CTA, MULTI_KERNEL, AUTO };
 typedef MockSearchParams* cuvsCagraSearchParams_t;
 typedef struct MockIndex* cuvsCagraIndex_t;
 enum { NO_FILTER = 0 };

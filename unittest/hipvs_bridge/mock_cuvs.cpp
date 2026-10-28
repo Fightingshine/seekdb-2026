@@ -173,7 +173,7 @@ cuvsError_t cuvsCagraSearchParamsCreate(cuvsCagraSearchParams_t* value)
 {
   ++stats.search_param_creates;
   if (fail(Failure::SearchParams)) return CUVS_ERROR;
-  *value = new MockSearchParams{default_itopk, 1, default_itopk}; ++stats.search_params;
+  *value = new MockSearchParams{default_itopk, 1, default_itopk, 0}; ++stats.search_params;
   return fail(Failure::SearchParamsAfterCreate) ? CUVS_ERROR : CUVS_SUCCESS;
 }
 cuvsError_t cuvsCagraSearchParamsDestroy(cuvsCagraSearchParams_t value)
@@ -191,8 +191,10 @@ cuvsError_t cuvsCagraSearch(cuvsResources_t owner, cuvsCagraSearchParams_t param
   const std::size_t itopk_floor = index->dim <= 128 ? 256 : 512;
   const auto expected_itopk = std::max(params->initial_itopk_size,
                                      std::max(itopk_floor, std::size_t(k) * 4));
-  require(params->itopk_size == expected_itopk && params->search_width == 4);
+  require(params->itopk_size == expected_itopk && params->search_width == 4
+          && params->algo == MULTI_CTA);
   stats.last_itopk_size = params->itopk_size; stats.last_search_width = params->search_width;
+  stats.last_search_algo = params->algo;
   require(queries->dl_tensor.shape[1] == index->dim && neighbors->dl_tensor.shape[0] == nq
           && distances->dl_tensor.shape[0] == nq && distances->dl_tensor.shape[1] == k
           && k <= index->n);
