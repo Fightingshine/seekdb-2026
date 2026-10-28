@@ -12804,6 +12804,35 @@ bool ObTransformUtils::is_full_group_by(ObSelectStmt& stmt, ObSQLMode mode)
   return !stmt.has_order_by() && is_only_full_group_by_on(mode);
 }
 
+int ObTransformUtils::check_need_calc_match_score(ObExecContext *exec_ctx,
+                                                const ObDMLStmt *stmt,
+                                                ObMatchFunRawExpr *match_expr,
+                                                bool &need_calc,
+                                                ObIArray<ObExprConstraint> &constraints)
+{
+  int ret = OB_SUCCESS;
+  need_calc = true;
+  ObSEArray<ObRawExpr *, 16> exprs;
+  if (OB_ISNULL(stmt) || OB_ISNULL(match_expr)) {
+    ret = OB_INVALID_ARGUMENT;
+  } else if (!stmt->is_select_stmt() || stmt->has_limit()
+             || stmt->get_subquery_expr_size() != 0
+             || T_FUN_MATCH_AGAINST != match_expr->get_expr_type()
+             || NATURAL_LANGUAGE_MODE != match_expr->get_mode_flag()) {
+    // LIMIT can imply relevance ordering even without an explicit ORDER BY.
+    // Boolean mode can contain negative weights; keep its score semantics.
+  } else if (OB_FAIL(stmt->get_relation_exprs(exprs))) {
+  } else {
+    need_calc = false;
+    for (int64_t i = 0; OB_SUCC(ret) && !need_calc && i < exprs.count(); ++i) {
+      if (OB_FAIL(inner_check_need_calc_match_score(
+          exec_ctx, exprs.at(i), match_expr, need_calc, constraints))) {
+      }
+    }
+  }
+  return ret;
+}
+
 int ObTransformUtils::inner_check_need_calc_match_score(ObExecContext *exec_ctx,
                                                         ObRawExpr* expr, 
                                                         ObRawExpr* match_expr, 
@@ -12815,28 +12844,14 @@ int ObTransformUtils::inner_check_need_calc_match_score(ObExecContext *exec_ctx,
   bool need_check_child = true;
   if (OB_ISNULL(expr) || OB_ISNULL(match_expr)) {
     ret = OB_ERR_UNEXPECTED;
-  } else if (expr == match_expr) {
+  } else if (expr == match_expr || T_FUN_MATCH_AGAINST == expr->get_expr_type()) {
+    // Be conservative if equivalent MATCH nodes have not been canonicalized:
+    // any numeric MATCH consumer keeps the scored path.
     need_calc = true;
     need_check_child = false;
-  } else if (expr->get_expr_type() == T_OP_GT || expr->get_expr_type() == T_OP_LT) {
-    ObRawExpr *gt_param = NULL;
-    ObRawExpr *lt_param = NULL;
-    bool is_param_zero = false;
-    if (expr->get_param_count() != 2 || OB_ISNULL(expr->get_param_expr(0)) || 
-        OB_ISNULL(expr->get_param_expr(1))) {
-      ret = OB_INVALID_ARGUMENT;
-    } else if (OB_FALSE_IT(gt_param = expr->get_expr_type() == T_OP_GT ? expr->get_param_expr(0) : 
-                                                                         expr->get_param_expr(1))) {
-    } else if (OB_FALSE_IT(lt_param = expr->get_expr_type() == T_OP_GT ? expr->get_param_expr(1) : 
-                                                                         expr->get_param_expr(0))) {
-    } else if (gt_param != match_expr) {
-      /* do nothing */
-    } else if (OB_FAIL(check_expr_eq_zero(exec_ctx, lt_param, is_param_zero, constraints))) {
-    } else if (is_param_zero) {
-      need_calc = false;
-      need_check_child = false;
-    }
   } else if (expr->get_expr_type() == T_OP_BOOL) {
+    // Only presence tests are elided. Numeric comparisons, including > 0,
+    // retain scores without evaluating parameters or casts during planning.
     if (expr->get_param_count() == 1 && expr->get_param_expr(0) == match_expr) {
       need_calc = false;
       need_check_child = false;

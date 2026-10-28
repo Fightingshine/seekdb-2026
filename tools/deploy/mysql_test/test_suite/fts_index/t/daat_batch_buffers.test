@@ -1,0 +1,330 @@
+# DAAT row-buffer boundaries: independent integer-set oracle; no benchmark assets changed.
+--disable_query_log
+--disable_result_log
+--disable_warnings
+DROP DATABASE IF EXISTS daat_buffer_regression;
+--enable_warnings
+CREATE DATABASE daat_buffer_regression;
+USE daat_buffer_regression;
+SET NAMES utf8mb4;
+SET ob_query_timeout=100000000000;
+SET SESSION group_concat_max_len=1048576;
+CREATE TABLE digits(n INT PRIMARY KEY);
+INSERT INTO digits VALUES (0),(1),(2),(3),(4),(5),(6),(7),(8),(9);
+CREATE TABLE docs(id BIGINT PRIMARY KEY, body TEXT) DEFAULT CHARSET=utf8mb4;
+INSERT INTO docs SELECT id, CASE WHEN MOD(id,17)=0 THEN NULL ELSE CONCAT(IF(MOD(id,2)=0,'vertexalpha ',''),IF(MOD(id,3)=0,'vertexbeta ',''),IF(MOD(id,5)=0,'vertexgamma ',''),IF(MOD(id,7)=0,'vertexdelta ',''),IF(MOD(id,11)=0,'vertexepsilon ',''),IF(MOD(id,13)=0,'vertexzeta ','')) END FROM (SELECT 1+a.n+10*b.n+100*c.n+1000*d.n AS id FROM digits a CROSS JOIN digits b CROSS JOIN digits c CROSS JOIN digits d) s WHERE id<=4097;
+ALTER TABLE docs ADD FULLTEXT INDEX fi(body) WITH PARSER beng;
+# union_1_terms: 1928 exact document ids.
+let $actual = query_get_value("SELECT MD5(COALESCE(GROUP_CONCAT(id ORDER BY id SEPARATOR ','),'')) AS digest FROM (SELECT id FROM docs WHERE MATCH(body) AGAINST('vertexalpha') ORDER BY id) ids", digest, 1);
+let $matches = query_get_value("SELECT '$actual' = '5320c87d9b5be9abc3e169f89821c0ee' AS ok", ok, 1);
+if ($matches != 1)
+{
+  die DAAT exact-id mismatch: union_1_terms;
+}
+# union_2_terms: 2571 exact document ids.
+let $actual = query_get_value("SELECT MD5(COALESCE(GROUP_CONCAT(id ORDER BY id SEPARATOR ','),'')) AS digest FROM (SELECT id FROM docs WHERE MATCH(body) AGAINST('vertexalpha vertexbeta') ORDER BY id) ids", digest, 1);
+let $matches = query_get_value("SELECT '$actual' = '27fb520dad658501f47f3f71994d48ee' AS ok", ok, 1);
+if ($matches != 1)
+{
+  die DAAT exact-id mismatch: union_2_terms;
+}
+# union_3_terms: 2828 exact document ids.
+let $actual = query_get_value("SELECT MD5(COALESCE(GROUP_CONCAT(id ORDER BY id SEPARATOR ','),'')) AS digest FROM (SELECT id FROM docs WHERE MATCH(body) AGAINST('vertexalpha vertexbeta vertexgamma') ORDER BY id) ids", digest, 1);
+let $matches = query_get_value("SELECT '$actual' = '2978333343f27e98cb34c148e62da975' AS ok", ok, 1);
+if ($matches != 1)
+{
+  die DAAT exact-id mismatch: union_3_terms;
+}
+# union_4_terms: 2975 exact document ids.
+let $actual = query_get_value("SELECT MD5(COALESCE(GROUP_CONCAT(id ORDER BY id SEPARATOR ','),'')) AS digest FROM (SELECT id FROM docs WHERE MATCH(body) AGAINST('vertexalpha vertexbeta vertexgamma vertexdelta') ORDER BY id) ids", digest, 1);
+let $matches = query_get_value("SELECT '$actual' = '3be69f652669d62340396e1377109192' AS ok", ok, 1);
+if ($matches != 1)
+{
+  die DAAT exact-id mismatch: union_4_terms;
+}
+# union_5_terms: 3054 exact document ids.
+let $actual = query_get_value("SELECT MD5(COALESCE(GROUP_CONCAT(id ORDER BY id SEPARATOR ','),'')) AS digest FROM (SELECT id FROM docs WHERE MATCH(body) AGAINST('vertexalpha vertexbeta vertexgamma vertexdelta vertexepsilon') ORDER BY id) ids", digest, 1);
+let $matches = query_get_value("SELECT '$actual' = 'cd9bd7d9e13e09420da88c02a8b63f67' AS ok", ok, 1);
+if ($matches != 1)
+{
+  die DAAT exact-id mismatch: union_5_terms;
+}
+# union_6_terms: 3117 exact document ids.
+let $actual = query_get_value("SELECT MD5(COALESCE(GROUP_CONCAT(id ORDER BY id SEPARATOR ','),'')) AS digest FROM (SELECT id FROM docs WHERE MATCH(body) AGAINST('vertexalpha vertexbeta vertexgamma vertexdelta vertexepsilon vertexzeta') ORDER BY id) ids", digest, 1);
+let $matches = query_get_value("SELECT '$actual' = 'f609cba991ec7353cb9c3f370f42da84' AS ok", ok, 1);
+if ($matches != 1)
+{
+  die DAAT exact-id mismatch: union_6_terms;
+}
+# duplicate_terms: 2571 exact document ids.
+let $actual = query_get_value("SELECT MD5(COALESCE(GROUP_CONCAT(id ORDER BY id SEPARATOR ','),'')) AS digest FROM (SELECT id FROM docs WHERE MATCH(body) AGAINST('vertexalpha vertexalpha vertexbeta') ORDER BY id) ids", digest, 1);
+let $matches = query_get_value("SELECT '$actual' = '27fb520dad658501f47f3f71994d48ee' AS ok", ok, 1);
+if ($matches != 1)
+{
+  die DAAT exact-id mismatch: duplicate_terms;
+}
+# case_normalization: 2571 exact document ids.
+let $actual = query_get_value("SELECT MD5(COALESCE(GROUP_CONCAT(id ORDER BY id SEPARATOR ','),'')) AS digest FROM (SELECT id FROM docs WHERE MATCH(body) AGAINST('VERTEXALPHA VERTEXBETA') ORDER BY id) ids", digest, 1);
+let $matches = query_get_value("SELECT '$actual' = '27fb520dad658501f47f3f71994d48ee' AS ok", ok, 1);
+if ($matches != 1)
+{
+  die DAAT exact-id mismatch: case_normalization;
+}
+# empty_result: 0 exact document ids.
+let $actual = query_get_value("SELECT MD5(COALESCE(GROUP_CONCAT(id ORDER BY id SEPARATOR ','),'')) AS digest FROM (SELECT id FROM docs WHERE MATCH(body) AGAINST('nomatchingvertexword') ORDER BY id) ids", digest, 1);
+let $matches = query_get_value("SELECT '$actual' = 'd41d8cd98f00b204e9800998ecf8427e' AS ok", ok, 1);
+if ($matches != 1)
+{
+  die DAAT exact-id mismatch: empty_result;
+}
+# outer_filter: 900 exact document ids.
+let $actual = query_get_value("SELECT MD5(COALESCE(GROUP_CONCAT(id ORDER BY id SEPARATOR ','),'')) AS digest FROM (SELECT id FROM docs WHERE MATCH(body) AGAINST('vertexalpha vertexbeta vertexgamma') AND MOD(id,2)=1 ORDER BY id) ids", digest, 1);
+let $matches = query_get_value("SELECT '$actual' = '3750703af2f3c2fbd1ebb79753792f0a' AS ok", ok, 1);
+if ($matches != 1)
+{
+  die DAAT exact-id mismatch: outer_filter;
+}
+# boolean_intersection: 128 exact document ids.
+let $actual = query_get_value("SELECT MD5(COALESCE(GROUP_CONCAT(id ORDER BY id SEPARATOR ','),'')) AS digest FROM (SELECT id FROM docs WHERE MATCH(body) AGAINST('+vertexalpha +vertexbeta +vertexgamma' IN BOOLEAN MODE) ORDER BY id) ids", digest, 1);
+let $matches = query_get_value("SELECT '$actual' = 'af349cc5cc92a2d7dcdb61d9ee98b0c9' AS ok", ok, 1);
+if ($matches != 1)
+{
+  die DAAT exact-id mismatch: boolean_intersection;
+}
+# limit_0_offset_0: 0 exact document ids.
+let $actual = query_get_value("SELECT MD5(COALESCE(GROUP_CONCAT(id ORDER BY id SEPARATOR ','),'')) AS digest FROM (SELECT id FROM docs WHERE MATCH(body) AGAINST('vertexalpha vertexbeta vertexgamma') ORDER BY id LIMIT 0 OFFSET 0) ids", digest, 1);
+let $matches = query_get_value("SELECT '$actual' = 'd41d8cd98f00b204e9800998ecf8427e' AS ok", ok, 1);
+if ($matches != 1)
+{
+  die DAAT exact-id mismatch: limit_0_offset_0;
+}
+# limit_1_offset_0: 1 exact document ids.
+let $actual = query_get_value("SELECT MD5(COALESCE(GROUP_CONCAT(id ORDER BY id SEPARATOR ','),'')) AS digest FROM (SELECT id FROM docs WHERE MATCH(body) AGAINST('vertexalpha vertexbeta vertexgamma') ORDER BY id LIMIT 1 OFFSET 0) ids", digest, 1);
+let $matches = query_get_value("SELECT '$actual' = 'c81e728d9d4c2f636f067f89cc14862c' AS ok", ok, 1);
+if ($matches != 1)
+{
+  die DAAT exact-id mismatch: limit_1_offset_0;
+}
+# limit_15_offset_1: 15 exact document ids.
+let $actual = query_get_value("SELECT MD5(COALESCE(GROUP_CONCAT(id ORDER BY id SEPARATOR ','),'')) AS digest FROM (SELECT id FROM docs WHERE MATCH(body) AGAINST('vertexalpha vertexbeta vertexgamma') ORDER BY id LIMIT 15 OFFSET 1) ids", digest, 1);
+let $matches = query_get_value("SELECT '$actual' = '9304cc163a609b9fd2d594d8bf052d33' AS ok", ok, 1);
+if ($matches != 1)
+{
+  die DAAT exact-id mismatch: limit_15_offset_1;
+}
+# limit_16_offset_0: 16 exact document ids.
+let $actual = query_get_value("SELECT MD5(COALESCE(GROUP_CONCAT(id ORDER BY id SEPARATOR ','),'')) AS digest FROM (SELECT id FROM docs WHERE MATCH(body) AGAINST('vertexalpha vertexbeta vertexgamma') ORDER BY id LIMIT 16 OFFSET 0) ids", digest, 1);
+let $matches = query_get_value("SELECT '$actual' = 'b7d7be4de40e9a7cb181613df58bebde' AS ok", ok, 1);
+if ($matches != 1)
+{
+  die DAAT exact-id mismatch: limit_16_offset_0;
+}
+# limit_17_offset_15: 17 exact document ids.
+let $actual = query_get_value("SELECT MD5(COALESCE(GROUP_CONCAT(id ORDER BY id SEPARATOR ','),'')) AS digest FROM (SELECT id FROM docs WHERE MATCH(body) AGAINST('vertexalpha vertexbeta vertexgamma') ORDER BY id LIMIT 17 OFFSET 15) ids", digest, 1);
+let $matches = query_get_value("SELECT '$actual' = 'd3c8a74e1cae233ade3dd56c0172d5f5' AS ok", ok, 1);
+if ($matches != 1)
+{
+  die DAAT exact-id mismatch: limit_17_offset_15;
+}
+# limit_31_offset_16: 31 exact document ids.
+let $actual = query_get_value("SELECT MD5(COALESCE(GROUP_CONCAT(id ORDER BY id SEPARATOR ','),'')) AS digest FROM (SELECT id FROM docs WHERE MATCH(body) AGAINST('vertexalpha vertexbeta vertexgamma') ORDER BY id LIMIT 31 OFFSET 16) ids", digest, 1);
+let $matches = query_get_value("SELECT '$actual' = '9a746d4ebabbf5db3e952e63e800d31c' AS ok", ok, 1);
+if ($matches != 1)
+{
+  die DAAT exact-id mismatch: limit_31_offset_16;
+}
+# limit_32_offset_17: 32 exact document ids.
+let $actual = query_get_value("SELECT MD5(COALESCE(GROUP_CONCAT(id ORDER BY id SEPARATOR ','),'')) AS digest FROM (SELECT id FROM docs WHERE MATCH(body) AGAINST('vertexalpha vertexbeta vertexgamma') ORDER BY id LIMIT 32 OFFSET 17) ids", digest, 1);
+let $matches = query_get_value("SELECT '$actual' = '3f96ecab14432e8902fe36a51c8be327' AS ok", ok, 1);
+if ($matches != 1)
+{
+  die DAAT exact-id mismatch: limit_32_offset_17;
+}
+# limit_33_offset_31: 33 exact document ids.
+let $actual = query_get_value("SELECT MD5(COALESCE(GROUP_CONCAT(id ORDER BY id SEPARATOR ','),'')) AS digest FROM (SELECT id FROM docs WHERE MATCH(body) AGAINST('vertexalpha vertexbeta vertexgamma') ORDER BY id LIMIT 33 OFFSET 31) ids", digest, 1);
+let $matches = query_get_value("SELECT '$actual' = '7a9fafe2603bc48089d580249cc09ca9' AS ok", ok, 1);
+if ($matches != 1)
+{
+  die DAAT exact-id mismatch: limit_33_offset_31;
+}
+# limit_63_offset_0: 63 exact document ids.
+let $actual = query_get_value("SELECT MD5(COALESCE(GROUP_CONCAT(id ORDER BY id SEPARATOR ','),'')) AS digest FROM (SELECT id FROM docs WHERE MATCH(body) AGAINST('vertexalpha vertexbeta vertexgamma') ORDER BY id LIMIT 63 OFFSET 0) ids", digest, 1);
+let $matches = query_get_value("SELECT '$actual' = '4812f4012063c0418740b1c824972599' AS ok", ok, 1);
+if ($matches != 1)
+{
+  die DAAT exact-id mismatch: limit_63_offset_0;
+}
+# limit_64_offset_63: 64 exact document ids.
+let $actual = query_get_value("SELECT MD5(COALESCE(GROUP_CONCAT(id ORDER BY id SEPARATOR ','),'')) AS digest FROM (SELECT id FROM docs WHERE MATCH(body) AGAINST('vertexalpha vertexbeta vertexgamma') ORDER BY id LIMIT 64 OFFSET 63) ids", digest, 1);
+let $matches = query_get_value("SELECT '$actual' = '7cf9c100644e21ef9845ff5f9e6a593b' AS ok", ok, 1);
+if ($matches != 1)
+{
+  die DAAT exact-id mismatch: limit_64_offset_63;
+}
+# limit_65_offset_64: 65 exact document ids.
+let $actual = query_get_value("SELECT MD5(COALESCE(GROUP_CONCAT(id ORDER BY id SEPARATOR ','),'')) AS digest FROM (SELECT id FROM docs WHERE MATCH(body) AGAINST('vertexalpha vertexbeta vertexgamma') ORDER BY id LIMIT 65 OFFSET 64) ids", digest, 1);
+let $matches = query_get_value("SELECT '$actual' = '59c980315f362e2e99e91c85c145a4fd' AS ok", ok, 1);
+if ($matches != 1)
+{
+  die DAAT exact-id mismatch: limit_65_offset_64;
+}
+# limit_127_offset_65: 127 exact document ids.
+let $actual = query_get_value("SELECT MD5(COALESCE(GROUP_CONCAT(id ORDER BY id SEPARATOR ','),'')) AS digest FROM (SELECT id FROM docs WHERE MATCH(body) AGAINST('vertexalpha vertexbeta vertexgamma') ORDER BY id LIMIT 127 OFFSET 65) ids", digest, 1);
+let $matches = query_get_value("SELECT '$actual' = '583e1905798f5e915b5081be91267e13' AS ok", ok, 1);
+if ($matches != 1)
+{
+  die DAAT exact-id mismatch: limit_127_offset_65;
+}
+# limit_128_offset_127: 128 exact document ids.
+let $actual = query_get_value("SELECT MD5(COALESCE(GROUP_CONCAT(id ORDER BY id SEPARATOR ','),'')) AS digest FROM (SELECT id FROM docs WHERE MATCH(body) AGAINST('vertexalpha vertexbeta vertexgamma') ORDER BY id LIMIT 128 OFFSET 127) ids", digest, 1);
+let $matches = query_get_value("SELECT '$actual' = 'd4f403203a5fbcece08492cbe8a65a7f' AS ok", ok, 1);
+if ($matches != 1)
+{
+  die DAAT exact-id mismatch: limit_128_offset_127;
+}
+# limit_129_offset_128: 129 exact document ids.
+let $actual = query_get_value("SELECT MD5(COALESCE(GROUP_CONCAT(id ORDER BY id SEPARATOR ','),'')) AS digest FROM (SELECT id FROM docs WHERE MATCH(body) AGAINST('vertexalpha vertexbeta vertexgamma') ORDER BY id LIMIT 129 OFFSET 128) ids", digest, 1);
+let $matches = query_get_value("SELECT '$actual' = 'd05a9b6d14a9e16366e9ed146f37a761' AS ok", ok, 1);
+if ($matches != 1)
+{
+  die DAAT exact-id mismatch: limit_129_offset_128;
+}
+# limit_255_offset_129: 255 exact document ids.
+let $actual = query_get_value("SELECT MD5(COALESCE(GROUP_CONCAT(id ORDER BY id SEPARATOR ','),'')) AS digest FROM (SELECT id FROM docs WHERE MATCH(body) AGAINST('vertexalpha vertexbeta vertexgamma') ORDER BY id LIMIT 255 OFFSET 129) ids", digest, 1);
+let $matches = query_get_value("SELECT '$actual' = '089bf3ce862b758ec28c5208c1feaf2d' AS ok", ok, 1);
+if ($matches != 1)
+{
+  die DAAT exact-id mismatch: limit_255_offset_129;
+}
+# limit_256_offset_255: 256 exact document ids.
+let $actual = query_get_value("SELECT MD5(COALESCE(GROUP_CONCAT(id ORDER BY id SEPARATOR ','),'')) AS digest FROM (SELECT id FROM docs WHERE MATCH(body) AGAINST('vertexalpha vertexbeta vertexgamma') ORDER BY id LIMIT 256 OFFSET 255) ids", digest, 1);
+let $matches = query_get_value("SELECT '$actual' = '428a2d1acfad931fcb1a0d17c7556df8' AS ok", ok, 1);
+if ($matches != 1)
+{
+  die DAAT exact-id mismatch: limit_256_offset_255;
+}
+# limit_257_offset_256: 257 exact document ids.
+let $actual = query_get_value("SELECT MD5(COALESCE(GROUP_CONCAT(id ORDER BY id SEPARATOR ','),'')) AS digest FROM (SELECT id FROM docs WHERE MATCH(body) AGAINST('vertexalpha vertexbeta vertexgamma') ORDER BY id LIMIT 257 OFFSET 256) ids", digest, 1);
+let $matches = query_get_value("SELECT '$actual' = '2f131eb1bad8e7b5c29310f1be3665e9' AS ok", ok, 1);
+if ($matches != 1)
+{
+  die DAAT exact-id mismatch: limit_257_offset_256;
+}
+# limit_511_offset_257: 511 exact document ids.
+let $actual = query_get_value("SELECT MD5(COALESCE(GROUP_CONCAT(id ORDER BY id SEPARATOR ','),'')) AS digest FROM (SELECT id FROM docs WHERE MATCH(body) AGAINST('vertexalpha vertexbeta vertexgamma') ORDER BY id LIMIT 511 OFFSET 257) ids", digest, 1);
+let $matches = query_get_value("SELECT '$actual' = '677666bc70e0448de0017e7efd710035' AS ok", ok, 1);
+if ($matches != 1)
+{
+  die DAAT exact-id mismatch: limit_511_offset_257;
+}
+# limit_512_offset_511: 512 exact document ids.
+let $actual = query_get_value("SELECT MD5(COALESCE(GROUP_CONCAT(id ORDER BY id SEPARATOR ','),'')) AS digest FROM (SELECT id FROM docs WHERE MATCH(body) AGAINST('vertexalpha vertexbeta vertexgamma') ORDER BY id LIMIT 512 OFFSET 511) ids", digest, 1);
+let $matches = query_get_value("SELECT '$actual' = 'df5d3bb80e9b3be1959b9038e2ef1454' AS ok", ok, 1);
+if ($matches != 1)
+{
+  die DAAT exact-id mismatch: limit_512_offset_511;
+}
+# limit_513_offset_512: 513 exact document ids.
+let $actual = query_get_value("SELECT MD5(COALESCE(GROUP_CONCAT(id ORDER BY id SEPARATOR ','),'')) AS digest FROM (SELECT id FROM docs WHERE MATCH(body) AGAINST('vertexalpha vertexbeta vertexgamma') ORDER BY id LIMIT 513 OFFSET 512) ids", digest, 1);
+let $matches = query_get_value("SELECT '$actual' = '7252784722b9a2a0fb60bfaa8032c441' AS ok", ok, 1);
+if ($matches != 1)
+{
+  die DAAT exact-id mismatch: limit_513_offset_512;
+}
+# limit_1024_offset_513: 1024 exact document ids.
+let $actual = query_get_value("SELECT MD5(COALESCE(GROUP_CONCAT(id ORDER BY id SEPARATOR ','),'')) AS digest FROM (SELECT id FROM docs WHERE MATCH(body) AGAINST('vertexalpha vertexbeta vertexgamma') ORDER BY id LIMIT 1024 OFFSET 513) ids", digest, 1);
+let $matches = query_get_value("SELECT '$actual' = 'c8d57c5734ae5f655dfae50a615e1b8e' AS ok", ok, 1);
+if ($matches != 1)
+{
+  die DAAT exact-id mismatch: limit_1024_offset_513;
+}
+# limit_1025_offset_1024: 1025 exact document ids.
+let $actual = query_get_value("SELECT MD5(COALESCE(GROUP_CONCAT(id ORDER BY id SEPARATOR ','),'')) AS digest FROM (SELECT id FROM docs WHERE MATCH(body) AGAINST('vertexalpha vertexbeta vertexgamma') ORDER BY id LIMIT 1025 OFFSET 1024) ids", digest, 1);
+let $matches = query_get_value("SELECT '$actual' = '10fae1b69f837aca778265de77d4b879' AS ok", ok, 1);
+if ($matches != 1)
+{
+  die DAAT exact-id mismatch: limit_1025_offset_1024;
+}
+# limit_10_offset_4095: 0 exact document ids.
+let $actual = query_get_value("SELECT MD5(COALESCE(GROUP_CONCAT(id ORDER BY id SEPARATOR ','),'')) AS digest FROM (SELECT id FROM docs WHERE MATCH(body) AGAINST('vertexalpha vertexbeta vertexgamma') ORDER BY id LIMIT 10 OFFSET 4095) ids", digest, 1);
+let $matches = query_get_value("SELECT '$actual' = 'd41d8cd98f00b204e9800998ecf8427e' AS ok", ok, 1);
+if ($matches != 1)
+{
+  die DAAT exact-id mismatch: limit_10_offset_4095;
+}
+PREPARE q FROM "SELECT MD5(COALESCE(GROUP_CONCAT(id ORDER BY id SEPARATOR ','),'')) AS digest FROM docs WHERE MATCH(body) AGAINST(?)";
+SET @term='vertexalpha';
+# prepared_rescan_34: 1928 exact document ids.
+let $actual = query_get_value("EXECUTE q USING @term", digest, 1);
+let $matches = query_get_value("SELECT '$actual' = '5320c87d9b5be9abc3e169f89821c0ee' AS ok", ok, 1);
+if ($matches != 1)
+{
+  die DAAT exact-id mismatch: prepared_rescan_34;
+}
+SET @term='vertexalpha vertexbeta vertexgamma vertexdelta vertexepsilon vertexzeta';
+# prepared_rescan_35: 3117 exact document ids.
+let $actual = query_get_value("EXECUTE q USING @term", digest, 1);
+let $matches = query_get_value("SELECT '$actual' = 'f609cba991ec7353cb9c3f370f42da84' AS ok", ok, 1);
+if ($matches != 1)
+{
+  die DAAT exact-id mismatch: prepared_rescan_35;
+}
+SET @term='vertexalpha vertexbeta';
+# prepared_rescan_36: 2571 exact document ids.
+let $actual = query_get_value("EXECUTE q USING @term", digest, 1);
+let $matches = query_get_value("SELECT '$actual' = '27fb520dad658501f47f3f71994d48ee' AS ok", ok, 1);
+if ($matches != 1)
+{
+  die DAAT exact-id mismatch: prepared_rescan_36;
+}
+SET @term='vertexalpha vertexbeta vertexgamma vertexdelta';
+# prepared_rescan_37: 2975 exact document ids.
+let $actual = query_get_value("EXECUTE q USING @term", digest, 1);
+let $matches = query_get_value("SELECT '$actual' = '3be69f652669d62340396e1377109192' AS ok", ok, 1);
+if ($matches != 1)
+{
+  die DAAT exact-id mismatch: prepared_rescan_37;
+}
+SET @term='vertexalpha';
+# prepared_rescan_38: 1928 exact document ids.
+let $actual = query_get_value("EXECUTE q USING @term", digest, 1);
+let $matches = query_get_value("SELECT '$actual' = '5320c87d9b5be9abc3e169f89821c0ee' AS ok", ok, 1);
+if ($matches != 1)
+{
+  die DAAT exact-id mismatch: prepared_rescan_38;
+}
+DEALLOCATE PREPARE q;
+DELETE FROM docs WHERE MOD(id,19)=0;
+UPDATE docs SET body='vertexomega vertexbeta' WHERE MOD(id,23)=0;
+# after_dml_39: 169 exact document ids.
+let $actual = query_get_value("SELECT MD5(COALESCE(GROUP_CONCAT(id ORDER BY id SEPARATOR ','),'')) AS digest FROM (SELECT id FROM docs WHERE MATCH(body) AGAINST('vertexomega') ORDER BY id) ids", digest, 1);
+let $matches = query_get_value("SELECT '$actual' = 'bff7b70fa8931e916c895bf82d401c11' AS ok", ok, 1);
+if ($matches != 1)
+{
+  die DAAT exact-id mismatch: after_dml_39;
+}
+# after_dml_40: 1747 exact document ids.
+let $actual = query_get_value("SELECT MD5(COALESCE(GROUP_CONCAT(id ORDER BY id SEPARATOR ','),'')) AS digest FROM (SELECT id FROM docs WHERE MATCH(body) AGAINST('vertexalpha') ORDER BY id) ids", digest, 1);
+let $matches = query_get_value("SELECT '$actual' = '8e2badb3fa6c7b8952e8d20bf4d98ea3' AS ok", ok, 1);
+if ($matches != 1)
+{
+  die DAAT exact-id mismatch: after_dml_40;
+}
+# after_dml_41: 2732 exact document ids.
+let $actual = query_get_value("SELECT MD5(COALESCE(GROUP_CONCAT(id ORDER BY id SEPARATOR ','),'')) AS digest FROM (SELECT id FROM docs WHERE MATCH(body) AGAINST('vertexalpha vertexbeta vertexgamma') ORDER BY id) ids", digest, 1);
+let $matches = query_get_value("SELECT '$actual' = 'f023b4d9f070c423767918be03d7c6eb' AS ok", ok, 1);
+if ($matches != 1)
+{
+  die DAAT exact-id mismatch: after_dml_41;
+}
+# after_dml_42: 2998 exact document ids.
+let $actual = query_get_value("SELECT MD5(COALESCE(GROUP_CONCAT(id ORDER BY id SEPARATOR ','),'')) AS digest FROM (SELECT id FROM docs WHERE MATCH(body) AGAINST('vertexalpha vertexbeta vertexgamma vertexdelta vertexepsilon vertexzeta') ORDER BY id) ids", digest, 1);
+let $matches = query_get_value("SELECT '$actual' = 'be5e17c184422102676b03cc5bb81a0e' AS ok", ok, 1);
+if ($matches != 1)
+{
+  die DAAT exact-id mismatch: after_dml_42;
+}
+DROP DATABASE daat_buffer_regression;
+--enable_result_log
+--echo DAAT buffer regression passed: 43 exact-id assertions
+--enable_query_log

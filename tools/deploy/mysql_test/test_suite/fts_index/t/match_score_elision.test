@@ -1,0 +1,127 @@
+# Retrieval-only score elision: preserve score consumers, ranking and binds.
+--disable_query_log
+--disable_result_log
+--disable_warnings
+DROP DATABASE IF EXISTS match_score_elision;
+--enable_warnings
+CREATE DATABASE match_score_elision;
+USE match_score_elision;
+SET NAMES utf8mb4;
+SET ob_query_timeout=100000000000;
+CREATE TABLE docs(id BIGINT PRIMARY KEY,body TEXT) DEFAULT CHARSET=utf8mb4;
+INSERT INTO docs VALUES(1,'alpha'),(2,'alpha beta'),(3,'alpha'),(4,'alpha gamma'),(5,'alpha alpha alpha alpha'),(6,'beta gamma'),(7,NULL),(8,'');
+ALTER TABLE docs ADD FULLTEXT INDEX fi(body) WITH PARSER beng;
+# presence
+let $actual = query_get_value("SELECT COUNT(*) AS n FROM docs WHERE MATCH(body) AGAINST('alpha')", n, 1);
+if ($actual != 5)
+{
+  die MATCH score-elision mismatch: presence;
+}
+# positive_comparison
+let $actual = query_get_value("SELECT COUNT(*) AS n FROM docs WHERE MATCH(body) AGAINST('alpha')>0", n, 1);
+if ($actual != 5)
+{
+  die MATCH score-elision mismatch: positive_comparison;
+}
+# reversed_comparison
+let $actual = query_get_value("SELECT COUNT(*) AS n FROM docs WHERE 0<MATCH(body) AGAINST('alpha')", n, 1);
+if ($actual != 5)
+{
+  die MATCH score-elision mismatch: reversed_comparison;
+}
+# extra_filter
+let $actual = query_get_value("SELECT COUNT(*) AS n FROM docs WHERE MATCH(body) AGAINST('alpha') AND MOD(id,2)=0", n, 1);
+if ($actual != 2)
+{
+  die MATCH score-elision mismatch: extra_filter;
+}
+# multiword_union
+let $actual = query_get_value("SELECT COUNT(*) AS n FROM docs WHERE MATCH(body) AGAINST('alpha beta')", n, 1);
+if ($actual != 6)
+{
+  die MATCH score-elision mismatch: multiword_union;
+}
+# score_threshold
+let $actual = query_get_value("SELECT COUNT(*) AS n FROM docs WHERE MATCH(body) AGAINST('alpha')>0.99", n, 1);
+if ($actual != 0)
+{
+  die MATCH score-elision mismatch: score_threshold;
+}
+# score_projection
+let $actual = query_get_value("SELECT SUM(MATCH(body) AGAINST('alpha'))<2.75 AS n FROM docs WHERE MATCH(body) AGAINST('alpha')", n, 1);
+if ($actual != 1)
+{
+  die MATCH score-elision mismatch: score_projection;
+}
+# implicit_topk
+let $actual = query_get_value("SELECT id AS n FROM docs WHERE MATCH(body) AGAINST('alpha') LIMIT 1", n, 1);
+if ($actual != 5)
+{
+  die MATCH score-elision mismatch: implicit_topk;
+}
+# explicit_topk
+let $actual = query_get_value("SELECT id AS n FROM docs WHERE MATCH(body) AGAINST('alpha') ORDER BY MATCH(body) AGAINST('alpha') DESC LIMIT 1", n, 1);
+if ($actual != 5)
+{
+  die MATCH score-elision mismatch: explicit_topk;
+}
+# boolean_mode
+let $actual = query_get_value("SELECT COUNT(*) AS n FROM docs WHERE MATCH(body) AGAINST('+alpha +beta' IN BOOLEAN MODE)", n, 1);
+if ($actual != 1)
+{
+  die MATCH score-elision mismatch: boolean_mode;
+}
+# empty_query
+let $actual = query_get_value("SELECT COUNT(*) AS n FROM docs WHERE MATCH(body) AGAINST('')", n, 1);
+if ($actual != 0)
+{
+  die MATCH score-elision mismatch: empty_query;
+}
+PREPARE q FROM 'SELECT COUNT(*) AS n FROM docs WHERE MATCH(body) AGAINST(?) > ?';
+SET @word='alpha',@threshold=0;
+# prepared_threshold_0
+let $actual = query_get_value("EXECUTE q USING @word,@threshold", n, 1);
+if ($actual != 5)
+{
+  die MATCH score-elision mismatch: prepared_threshold_0;
+}
+SET @word='alpha',@threshold=0.99;
+# prepared_threshold_1
+let $actual = query_get_value("EXECUTE q USING @word,@threshold", n, 1);
+if ($actual != 0)
+{
+  die MATCH score-elision mismatch: prepared_threshold_1;
+}
+SET @word='beta',@threshold=0;
+# prepared_threshold_2
+let $actual = query_get_value("EXECUTE q USING @word,@threshold", n, 1);
+if ($actual != 2)
+{
+  die MATCH score-elision mismatch: prepared_threshold_2;
+}
+SET @word='alpha',@threshold=0;
+# prepared_threshold_3
+let $actual = query_get_value("EXECUTE q USING @word,@threshold", n, 1);
+if ($actual != 5)
+{
+  die MATCH score-elision mismatch: prepared_threshold_3;
+}
+DEALLOCATE PREPARE q;
+UPDATE docs SET body='alpha beta' WHERE id=6;
+# update_visible
+let $actual = query_get_value("SELECT COUNT(*) AS n FROM docs WHERE MATCH(body) AGAINST('alpha')", n, 1);
+if ($actual != 6)
+{
+  die MATCH score-elision mismatch: update_visible;
+}
+DELETE FROM docs WHERE id=2;
+# delete_visible
+let $actual = query_get_value("SELECT COUNT(*) AS n FROM docs WHERE MATCH(body) AGAINST('alpha')", n, 1);
+if ($actual != 5)
+{
+  die MATCH score-elision mismatch: delete_visible;
+}
+DROP DATABASE match_score_elision;
+--enable_result_log
+--echo MATCH score-elision regression passed: 17 assertions
+--enable_query_log

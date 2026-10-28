@@ -1,0 +1,77 @@
+# Retrieval-only plans must preserve generated doc-id to primary-key mapping.
+--disable_query_log
+--disable_result_log
+--disable_warnings
+DROP DATABASE IF EXISTS score_elision_docids;
+--enable_warnings
+CREATE DATABASE score_elision_docids;
+USE score_elision_docids;
+SET NAMES utf8mb4;
+SET ob_query_timeout=100000000000;
+SET SESSION group_concat_max_len=1048576;
+CREATE TABLE string_docs(k VARCHAR(16) PRIMARY KEY,body TEXT) DEFAULT CHARSET=utf8mb4;
+INSERT INTO string_docs VALUES('a1','alpha'),('a2','alpha beta'),('a3','alpha'),('a4','alpha gamma'),('a5','alpha alpha alpha alpha'),('a6','beta gamma'),('a7',NULL),('a8','');
+ALTER TABLE string_docs ADD FULLTEXT INDEX fi(body) WITH PARSER beng;
+# string_presence
+let $actual = query_get_value("SELECT COUNT(*) AS n FROM string_docs WHERE MATCH(body) AGAINST('alpha')", n, 1);
+if ($actual != 5)
+{
+  die Score-elision key mapping mismatch: string_presence;
+}
+# string_exact_ids: expected ids a1,a2,a3,a4,a5
+let $digest = query_get_value("SELECT MD5(GROUP_CONCAT(k ORDER BY k)) AS digest FROM string_docs WHERE MATCH(body) AGAINST('alpha')", digest, 1);
+# string_exact_ids
+let $actual = query_get_value("SELECT '$digest'='5ccde6a4538fc32b3c380a48f48cfef1' AS n", n, 1);
+if ($actual != 1)
+{
+  die Score-elision key mapping mismatch: string_exact_ids;
+}
+# string_residual_filter: expected ids a4,a5
+let $digest = query_get_value("SELECT MD5(GROUP_CONCAT(k ORDER BY k)) AS digest FROM string_docs WHERE MATCH(body) AGAINST('alpha') AND k>'a3'", digest, 1);
+# string_residual_filter
+let $actual = query_get_value("SELECT '$digest'='18010bd435dfc46e4858cd057900c411' AS n", n, 1);
+if ($actual != 1)
+{
+  die Score-elision key mapping mismatch: string_residual_filter;
+}
+UPDATE string_docs SET body='alpha beta' WHERE k='a6';
+# string_update
+let $actual = query_get_value("SELECT COUNT(*) AS n FROM string_docs WHERE MATCH(body) AGAINST('alpha')", n, 1);
+if ($actual != 6)
+{
+  die Score-elision key mapping mismatch: string_update;
+}
+DELETE FROM string_docs WHERE k='a2';
+# string_delete
+let $actual = query_get_value("SELECT COUNT(*) AS n FROM string_docs WHERE MATCH(body) AGAINST('alpha')", n, 1);
+if ($actual != 5)
+{
+  die Score-elision key mapping mismatch: string_delete;
+}
+CREATE TABLE composite_docs(grp INT,id INT,body TEXT,PRIMARY KEY(grp,id)) DEFAULT CHARSET=utf8mb4;
+INSERT INTO composite_docs VALUES(1,1,'alpha'),(1,2,'alpha beta'),(1,3,'alpha'),(1,4,'alpha gamma'),(1,5,'alpha alpha alpha alpha'),(1,6,'beta gamma'),(1,7,NULL),(1,8,'');
+ALTER TABLE composite_docs ADD FULLTEXT INDEX fi(body) WITH PARSER beng;
+# composite_presence
+let $actual = query_get_value("SELECT COUNT(*) AS n FROM composite_docs WHERE MATCH(body) AGAINST('alpha')", n, 1);
+if ($actual != 5)
+{
+  die Score-elision key mapping mismatch: composite_presence;
+}
+# composite_residual_filter: expected ids 1:1,1:3,1:5
+let $digest = query_get_value("SELECT MD5(GROUP_CONCAT(CONCAT(grp,':',id) ORDER BY grp,id)) AS digest FROM composite_docs WHERE MATCH(body) AGAINST('alpha') AND MOD(id,2)=1", digest, 1);
+# composite_residual_filter
+let $actual = query_get_value("SELECT '$digest'='9f1997747d6af21a0c4f4010943a5457' AS n", n, 1);
+if ($actual != 1)
+{
+  die Score-elision key mapping mismatch: composite_residual_filter;
+}
+# composite_score_threshold
+let $actual = query_get_value("SELECT COUNT(*) AS n FROM composite_docs WHERE MATCH(body) AGAINST('alpha')>0.99", n, 1);
+if ($actual != 0)
+{
+  die Score-elision key mapping mismatch: composite_score_threshold;
+}
+DROP DATABASE score_elision_docids;
+--enable_result_log
+--echo MATCH score-elision doc-id regression passed: 8 assertions
+--enable_query_log
