@@ -135,3 +135,22 @@ The no-GPU DDL contract remains covered by
 - GPU validation is manual because upstream CI has no compatible GPU runner.
 - Multi-GPU, long-duration, and snapshot-reload coverage are out of scope for
   this phase.
+
+
+## 2026-10-28：V5 本地优化候选
+
+本工作区的候选基于冻结 V5 `634888d9b037153fa143d2c913ba4b25503e1d62`，不是旧 V1 提交。
+新增大栈线程复用、索引内查询工作区复用，以及保留原始 FP32 向量的 `OBCUVS03` 紧凑图快照；新 reader 仍可读取 V5 `OBCUVS02`。
+
+- 交付入口：仓库根目录 `AMD_SUBMISSION.md`。
+- 设计：`contest/IMPLEMENTATION_V5.md`。
+- 验证分层和未完成项：`contest/BENCHMARK_REPORT_V5.md`。
+- 固定离线构建命令：`contest/build_v5.sh`。
+- 无 GPU 检查：`tools/hipvs_bridge/tests/run_local_checks.py`。
+- 实际 GPU 桥接层诊断：`tools/hipvs_bridge/tests/validate_gpu.py`。
+
+上文既有基线实验记录不等于本候选的实测。没有实际 GPU、完整 SQL 和官方同轮评测结果前，不宣称通过硬门槛或取得加速分。
+
+## 2026-10-29 V5 在线验证更新
+
+已完成真实 Radeon bridge 编译、seekdb 基线全量/候选增量编译和两组 250K 合成 FP32 完整 SQL 自测。查询提速约 1.92× / 1.83×，但构建耗时增加约 4.44% / 5.44%；尚不是官方 SIFT/Hidden 成绩。详见 [V5 验证与性能报告](contest/BENCHMARK_REPORT_V5.md) 和 [结构化验证结果](contest/VALIDATION_V5_20261029.json)。

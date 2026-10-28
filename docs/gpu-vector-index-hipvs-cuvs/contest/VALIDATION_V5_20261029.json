@@ -1,0 +1,315 @@
+{
+  "baseline": "634888d9b037153fa143d2c913ba4b25503e1d62",
+  "recorded_date_beijing": "2026-10-29",
+  "scope": "developer_synthetic_FP32_SQL_validation_not_official_score",
+  "official_evaluation": "not_submitted_by_this_session",
+  "environment": {
+    "gpu_architecture": "gfx1100",
+    "rocm": "7.2.4",
+    "cpu_quota": 16,
+    "memory_limit_GiB": 55,
+    "seekdb_compiler": "Clang 17.0.6 from frozen dependencies",
+    "cmake_options": "official V5 options unchanged",
+    "compile_parallelism": 4
+  },
+  "build": {
+    "state": "binaries_ready",
+    "baseline_clean_full_build": true,
+    "candidate_incremental_build": true,
+    "candidate_independent_clean_full_build": false,
+    "steps": [
+      {
+        "name": "prepare-locked-vendor",
+        "exit": 0,
+        "seconds": 0.6152582168579102
+      },
+      {
+        "name": "configure-v5-baseline",
+        "exit": 0,
+        "seconds": 3.2696166038513184
+      },
+      {
+        "name": "compile-v5-baseline-seekdb",
+        "exit": 0,
+        "seconds": 1060.2386937141418
+      },
+      {
+        "name": "apply-full-v5-candidate",
+        "exit": 0,
+        "seconds": 0.008275508880615234
+      },
+      {
+        "name": "configure-v5-candidate",
+        "exit": 0,
+        "seconds": 0.9659559726715088
+      },
+      {
+        "name": "compile-v5-candidate-seekdb",
+        "exit": 0,
+        "seconds": 7.47660231590271
+      }
+    ]
+  },
+  "local_contracts": {
+    "normal": {
+      "passed": 18,
+      "total": 18
+    },
+    "address_undefined_sanitizers": {
+      "passed": 18,
+      "total": 18,
+      "leak_sanitizer_disabled": false
+    }
+  },
+  "small_SQL_smoke": {
+    "state": "passed",
+    "rows": 10000,
+    "dimensions": 128,
+    "cases": {
+      "baseline": {
+        "state": "passed",
+        "SQL_distance_to_original_vector": 0.0,
+        "snapshot_serialized": true,
+        "snapshot_deserialized": true,
+        "static_fallback_before_restart": false,
+        "static_fallback_after_restart": false,
+        "delete_filters_stale_id": true,
+        "insert_visible": true,
+        "DML_may_use_CPU_fallback": "allowed_for_this_functionality_check_not_scored_static_GPU_phase"
+      },
+      "candidate": {
+        "state": "passed",
+        "SQL_distance_to_original_vector": 0.0,
+        "snapshot_serialized": true,
+        "snapshot_deserialized": true,
+        "static_fallback_before_restart": false,
+        "static_fallback_after_restart": false,
+        "delete_filters_stale_id": true,
+        "insert_visible": true,
+        "DML_may_use_CPU_fallback": "allowed_for_this_functionality_check_not_scored_static_GPU_phase"
+      }
+    }
+  },
+  "SQL_250K": {
+    "state": "passed",
+    "rows": 250000,
+    "queries_per_topk": 4096,
+    "seed": 20261028,
+    "datasets": {
+      "128": {
+        "dim": 128,
+        "n": 250000,
+        "nq": 4096,
+        "input_sha256": "77f7c943fbdaec4fd5d0b3fe63fb03c2fcf7dfff8c573879253942e17a85f12b",
+        "query_sha256": "db37b41abebc55492a7731496e349e407644211723329fc510c3f785d54a8993",
+        "data_type": "independent_standard_normal_FP32_synthetic",
+        "order": [
+          "baseline",
+          "candidate"
+        ],
+        "build_ratio": 0.9574931305481468,
+        "query_ratio_geomean": 1.9183497392256343,
+        "quality_checks": [
+          {
+            "k": 10,
+            "baseline_recall": 0.990771484375,
+            "candidate_recall": 0.9908935546875,
+            "absolute_minimum_on_this_synthetic_test": 0.95,
+            "relative_recall_gate": true,
+            "absolute_recall_gate": true
+          },
+          {
+            "k": 100,
+            "baseline_recall": 0.96654052734375,
+            "candidate_recall": 0.96666015625,
+            "absolute_minimum_on_this_synthetic_test": 0.95,
+            "relative_recall_gate": true,
+            "absolute_recall_gate": true
+          }
+        ],
+        "query_regression_gate_on_synthetic_test": true,
+        "sampled_vram_ratio": 0.9999888423988842,
+        "cases": {
+          "baseline": {
+            "state": "passed",
+            "load_seconds": 7.386414740234613,
+            "ddl_seconds": 46.264313884079456,
+            "build_plus_first_query_seconds": 46.30258106440306,
+            "queries": [
+              {
+                "k": 10,
+                "nq": 4096,
+                "seconds": 30.334895499050617,
+                "qps": 135.02601319751346,
+                "recall": 0.990771484375,
+                "ids_valid_unique": true
+              },
+              {
+                "k": 100,
+                "nq": 4096,
+                "seconds": 32.488434540107846,
+                "qps": 126.07563454445236,
+                "recall": 0.96654052734375,
+                "ids_valid_unique": true
+              }
+            ],
+            "recall100_before_reload_16": 0.97,
+            "recall100_after_reload_16": 0.97,
+            "resources": {
+              "host_sampled_peak_bytes": 32898584576,
+              "vram_sampled_peak_bytes": 734208000,
+              "samples": 1199
+            }
+          },
+          "candidate": {
+            "state": "passed",
+            "load_seconds": 6.993993738666177,
+            "ddl_seconds": 48.323654456064105,
+            "build_plus_first_query_seconds": 48.358133951202035,
+            "queries": [
+              {
+                "k": 10,
+                "nq": 4096,
+                "seconds": 14.991957550868392,
+                "qps": 273.21315352595457,
+                "recall": 0.9908935546875,
+                "ids_valid_unique": true
+              },
+              {
+                "k": 100,
+                "nq": 4096,
+                "seconds": 17.863122226670384,
+                "qps": 229.29922037282495,
+                "recall": 0.96666015625,
+                "ids_valid_unique": true
+              }
+            ],
+            "recall100_before_reload_16": 0.973125,
+            "recall100_after_reload_16": 0.973125,
+            "resources": {
+              "host_sampled_peak_bytes": 34019852288,
+              "vram_sampled_peak_bytes": 734199808,
+              "samples": 917
+            }
+          }
+        }
+      },
+      "256": {
+        "dim": 256,
+        "n": 250000,
+        "nq": 4096,
+        "input_sha256": "fc173550d218314896f8504dfe341bde79980af1dcb31631fff4e7db7fdeb45b",
+        "query_sha256": "096be9cfaedefbe069a5e924675466860b27f4ba2dec8c9d638ea6d3e12d7c0d",
+        "data_type": "independent_standard_normal_FP32_synthetic",
+        "order": [
+          "candidate",
+          "baseline"
+        ],
+        "build_ratio": 0.9483961710214721,
+        "query_ratio_geomean": 1.8297784274569466,
+        "quality_checks": [
+          {
+            "k": 10,
+            "baseline_recall": 0.950439453125,
+            "candidate_recall": 0.9517578125,
+            "absolute_minimum_on_this_synthetic_test": 0.9,
+            "relative_recall_gate": true,
+            "absolute_recall_gate": true
+          },
+          {
+            "k": 100,
+            "baseline_recall": 0.89763427734375,
+            "candidate_recall": 0.89779052734375,
+            "absolute_minimum_on_this_synthetic_test": 0.85,
+            "relative_recall_gate": true,
+            "absolute_recall_gate": true
+          }
+        ],
+        "query_regression_gate_on_synthetic_test": true,
+        "sampled_vram_ratio": 0.9999810019567984,
+        "cases": {
+          "candidate": {
+            "state": "passed",
+            "load_seconds": 11.63862202130258,
+            "ddl_seconds": 52.47922297939658,
+            "build_plus_first_query_seconds": 52.56370967999101,
+            "queries": [
+              {
+                "k": 10,
+                "nq": 4096,
+                "seconds": 17.190560849383473,
+                "qps": 238.27029472089038,
+                "recall": 0.9517578125,
+                "ids_valid_unique": true
+              },
+              {
+                "k": 100,
+                "nq": 4096,
+                "seconds": 19.471615189686418,
+                "qps": 210.35748499023026,
+                "recall": 0.89779052734375,
+                "ids_valid_unique": true
+              }
+            ],
+            "recall100_before_reload_16": 0.8981250000000001,
+            "recall100_after_reload_16": 0.8981250000000001,
+            "resources": {
+              "host_sampled_peak_bytes": 37844606976,
+              "vram_sampled_peak_bytes": 862388224,
+              "samples": 1033
+            }
+          },
+          "baseline": {
+            "state": "passed",
+            "load_seconds": 10.729983739554882,
+            "ddl_seconds": 49.81126398779452,
+            "build_plus_first_query_seconds": 49.85122099518776,
+            "queries": [
+              {
+                "k": 10,
+                "nq": 4096,
+                "seconds": 32.60808935388923,
+                "qps": 125.6130022077317,
+                "recall": 0.950439453125,
+                "ids_valid_unique": true
+              },
+              {
+                "k": 100,
+                "nq": 4096,
+                "seconds": 34.368745321407914,
+                "qps": 119.17804859313985,
+                "recall": 0.89763427734375,
+                "ids_valid_unique": true
+              }
+            ],
+            "recall100_before_reload_16": 0.8943749999999999,
+            "recall100_after_reload_16": 0.8943749999999999,
+            "resources": {
+              "host_sampled_peak_bytes": 40023076864,
+              "vram_sampled_peak_bytes": 862404608,
+              "samples": 1316
+            }
+          }
+        }
+      }
+    }
+  },
+  "profiler": {
+    "scope": "bridge persistence test only; not the full SQL process",
+    "kernel_dispatches": 550,
+    "observed": [
+      "NN-descent local_join",
+      "reverse edges",
+      "CAGRA prune/sort",
+      "CAGRA single_cta_search"
+    ]
+  },
+  "production_files_sha256_LF": {
+    "src/oblib/lib/vector/ob_vsag_adaptor.cpp": "0614d92181e0e1af3f0ab26e0bc3ab45bf85c52531c1b916939f7f1514474f52",
+    "src/oblib/lib/vector/cuvs_worker.h": "9bd96267d52a1726b02697a56a3023b275aeae85048ec6879031a4f7b65c1883",
+    "src/oblib/oblib_header_inventory.bzl": "6c661430f709b57ff4b8464f2fd32e845603034f500261a8dc3b12091c7b3d3a",
+    "tools/hipvs_bridge/build.sh": "704284db538dc1896485be5100e7f78bc270d5129741222497fba9e4929ebf22",
+    "tools/hipvs_bridge/seekdb_cuvs_bridge.c": "aa2136ad827d719a3e6cf686068d1f39606033ecf0709325b72e53e3d7337e97",
+    "tools/hipvs_bridge/seekdb_cuvs_bridge.h": "1886d9567b3f6368bef8c99049f32717cb2649ffdd3ed2fb668bff620474c8d2"
+  }
+}
