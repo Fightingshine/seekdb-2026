@@ -136,9 +136,10 @@ The no-GPU DDL contract remains covered by
 ## V5 bridge candidate and host contract tests
 
 This candidate is based on frozen V5 commit
-`634888d9b037153fa143d2c913ba4b25503e1d62`. It retains V5's GPU graph snapshot
-APIs and the original FP32 dataset in the serialized cuVS file; the seekdb
-`OBCUVS02` snapshot container and ID mapping are unchanged. Build parameters stay
+`634888d9b037153fa143d2c913ba4b25503e1d62`. It retains the original six bridge
+APIs and reads V5 `OBCUVS02` snapshots. New seekdb snapshots use `OBCUVS03`, with
+one original FP32 dataset, the external IDs and the unchanged GPU graph.
+Build parameters stay
 at NN_DESCENT, graph degree 128, intermediate degree 256, and 100 iterations.
 For every search, `itopk_size` remains `max(fresh_default, 512, 4 * topk)` and
 `search_width` stays 4. Reusing a parameter object must not retain a larger
@@ -169,8 +170,9 @@ repeated free failures, overflow rejection, V5 parameter equivalence across
 large/small top-k, and snapshot shape/failure/reload ownership. The mock snapshot
 format is explicitly `HOSTMOCK`; it is not the real cuVS format. Allocation-count
 mode reports calls from 100 small bridge queries only, not hipVS internal work.
-`BRIDGE_TEST_SOURCE` can point to an unmodified V5 bridge for a matching count
-comparison on Linux. The unmodified baseline's `long` DLPack shapes may require
+`BRIDGE_TEST_SOURCE` plus `BRIDGE_TEST_LEGACY_ABI=ON` can select an unmodified V5
+bridge for the allocation-count diagnostic on Linux (the compact/adaptor targets
+are omitted for that ABI). The unmodified baseline's `long` DLPack shapes may require
 the Linux ABI, unlike this candidate's explicit `int64_t` shapes.
 
 ### Reusable adaptor worker and result validation
@@ -220,6 +222,40 @@ Actual benefit, GPU thread/context behavior, peak VRAM and the formal QPS/Recall
 limits still require the target AMD system. The CAGRA construction settings stay
 at V5 values; host diagnostics cannot establish the 14-point build speedup.
 
+### Direct graph persistence in the construction path
+
+The V5 wrapper stored FP32 vectors outside a cuVS file that also included them.
+It first serialized graph and dataset into a temporary file, then copied that
+file into the seekdb stream. The new writer exports the existing GPU graph in
+chunks directly into that stream. This removes the second dataset payload and
+the inner temporary file, without changing graph construction or search math.
+Graph export uses at most 4 MiB of scratch for normal degrees (at least one row
+for larger degrees). It never reads or reuses a graph from another cold build.
+
+`OBCUVS03` uses the existing 32-byte wrapper layout with new magic and graph
+degree in the previously reserved int32 field. Its payload is external int64
+IDs, original FP32 vectors, then row-major uint32 graph edges. The graph byte
+count must equal `rows * degree * 4`. Snapshot size is exactly
+`32 + rows * (8 + dim * 4 + degree * 4)` bytes, with the same native byte order
+as V5. Readers validate dimensions, byte counts and edge ranges before GPU use.
+The candidate can read both formats; an older V5 binary cannot read `OBCUVS03`.
+
+Two added C bridge exports implement graph transfer and restoration:
+`seekdb_cuvs_copy_graph` uses the fixed library's `cuvsCagraIndexGetGraph` and
+releases its DLPack view metadata after every call. `seekdb_cuvs_from_graph` uses
+`cuvsCagraIndexFromArgs` with host graph and FP32 arrays, L2Expanded metric, and
+the original row order. The pinned host/host constructor owns GPU copies and
+synchronizes before returning. Restoration does not invoke NN-Descent or reuse
+a live built handle. Neither installed hipVS sources nor libraries are changed.
+Legacy standalone serialize/deserialize APIs continue to use the cuVS file.
+
+The adaptor tests check legacy-to-compact migration, byte-identical compact
+round trips, more than one graph chunk, external IDs, corrupt edge rejection,
+partial API failures, view cleanup, failed stream writes and fresh-process
+reload. Those tests use an explicit CPU double for cuVS; they cannot prove GPU
+transfer behavior, SQL persistence, Recall, resource limits or build speedup.
+The serialize log separates build and persistence durations for later profiling.
+
 ### GPU bridge and fresh-process snapshot probe
 
 The pure-standard-library probe can exercise a real GPU bridge before a full
@@ -232,6 +268,7 @@ python3 docs/gpu-vector-index-hipvs-cuvs/validation/probe_bridge.py \
   --output /workspace/evidence/probe-baseline.json
 python3 docs/gpu-vector-index-hipvs-cuvs/validation/probe_bridge.py \
   --bridge /workspace/bridge/candidate/libseekdb_cuvs_bridge.so \
+  --snapshot-format compact \
   --baseline-report /workspace/evidence/probe-baseline.json \
   --output /workspace/evidence/probe-candidate.json
 ```
@@ -260,8 +297,9 @@ ROCm headers/runtime, real GPU snapshots, Recall, SQL, or speed.
 ## Current limitations
 
 - Phase 1 supports dense float32 L2 indexes only.
-- V5 persists GPU graphs and FP32 datasets; this candidate preserves that format
-  and requires real SQL restart validation in addition to bridge-level tests.
+- GPU graphs, IDs and FP32 datasets are persisted; the candidate reads legacy
+  and compact snapshots and requires real SQL restart validation in addition
+  to bridge-level tests.
 - The explicit batch API rebuilds its CAGRA index per call.
 - GPU validation is manual because upstream CI has no compatible GPU runner.
 - Multi-GPU and long-duration coverage remain out of scope for this phase.

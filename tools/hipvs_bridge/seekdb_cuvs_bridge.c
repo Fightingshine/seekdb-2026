@@ -10,6 +10,7 @@
 #endif
 #include <stdio.h>
 #include <stdint.h>
+#include <limits.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -253,6 +254,88 @@ fail:
   if (h->res) cuvsResourcesDestroy(h->res);
   free(h);
   fprintf(stderr, "[seekdb_cuvs] deserialize %s failed: %s\n", stage, error);
+  return NULL;
+}
+
+int seekdb_cuvs_copy_graph(void* handle, unsigned* output, long first_row,
+                           long rows, long* degree)
+{
+  sk_cuvs_index* h = (sk_cuvs_index*)handle;
+  DLManagedTensor graph;
+  int rc = 1;
+  size_t bytes = 0;
+  memset(&graph, 0, sizeof(graph));
+  if (!h || !degree || first_row < 0 || rows < 0 || first_row > h->n
+      || rows > h->n - first_row) return 1;
+  if (cuvsCagraIndexGetGraph(h->idx, &graph) != CUVS_SUCCESS) goto done;
+  {
+    const DLTensor* g = &graph.dl_tensor;
+    if (g->ndim != 2 || !g->shape || !g->data || g->shape[0] != h->n
+        || g->shape[1] <= 0 || g->shape[1] > LONG_MAX
+        || g->dtype.code != kDLUInt || g->dtype.bits != 32 || g->dtype.lanes != 1
+        || (g->strides && (g->strides[1] != 1 || g->strides[0] != g->shape[1]))
+        || g->byte_offset != 0
+        || tensor_bytes(h->n, (long)g->shape[1], sizeof(unsigned), &bytes)) goto done;
+    if (!output) { *degree = (long)g->shape[1]; rc = 0; goto done; }
+    if (*degree != g->shape[1] || rows == 0
+        || tensor_bytes(rows, *degree, sizeof(unsigned), &bytes)) goto done;
+    if (cudaMemcpy(output, (const unsigned*)g->data + (size_t)first_row * *degree,
+                   bytes, cudaMemcpyDefault) != cudaSuccess) goto done;
+  }
+  rc = 0;
+done:
+  /* GetGraph owns its view metadata, but never the graph's GPU storage. */
+  if (graph.deleter) graph.deleter(&graph);
+  if (rc) fprintf(stderr, "[seekdb_cuvs] graph export failed: %s\n", last_error());
+  return rc;
+}
+
+void* seekdb_cuvs_from_graph(const float* base, const unsigned* graph,
+                              long n, long dim, long degree)
+{
+  size_t vector_bytes, graph_bytes;
+  if (!base || !graph || n <= 0 || (unsigned long)n > UINT32_MAX || degree >= n
+      || tensor_bytes(n, dim, sizeof(float), &vector_bytes)
+      || tensor_bytes(n, degree, sizeof(unsigned), &graph_bytes)) return NULL;
+  /* Reject malformed snapshots before a bad edge can reach a GPU kernel. */
+  for (size_t i = 0; i < graph_bytes / sizeof(unsigned); ++i) {
+    if (graph[i] >= (unsigned long)n) return NULL;
+  }
+  sk_cuvs_index* h = (sk_cuvs_index*)calloc(1, sizeof(*h));
+  if (!h) return NULL;
+  const char* stage = "resource create";
+  char error[512];
+  DLManagedTensor dataset, edges;
+  int64_t ds[2] = {n, dim}, gs[2] = {n, degree};
+  memset(&dataset, 0, sizeof(dataset));
+  dataset.dl_tensor.data = (void*)base;
+  dataset.dl_tensor.device.device_type = kDLCPU;
+  dataset.dl_tensor.ndim = 2;
+  dataset.dl_tensor.dtype.code = kDLFloat;
+  dataset.dl_tensor.dtype.bits = 32;
+  dataset.dl_tensor.dtype.lanes = 1;
+  dataset.dl_tensor.shape = ds;
+  edges = dataset;
+  edges.dl_tensor.data = (void*)graph;
+  edges.dl_tensor.dtype.code = kDLUInt;
+  edges.dl_tensor.shape = gs;
+  if (cuvsResourcesCreate(&h->res) != CUVS_SUCCESS) goto fail;
+  stage = "index params create";
+  if (cuvsCagraIndexParamsCreate(&h->ip) != CUVS_SUCCESS) goto fail;
+  stage = "index create";
+  if (cuvsCagraIndexCreate(&h->idx) != CUVS_SUCCESS) goto fail;
+  stage = "CAGRA from host graph and FP32 dataset";
+  /* The pinned host/host constructor owns device copies and syncs its stream. */
+  if (cuvsCagraIndexFromArgs(h->res, L2Expanded, &edges, &dataset, h->idx) != CUVS_SUCCESS) goto fail;
+  h->n = n; h->dim = dim;
+  return h;
+fail:
+  snprintf(error, sizeof(error), "%s", last_error());
+  if (h->idx) cuvsCagraIndexDestroy(h->idx);
+  if (h->ip) cuvsCagraIndexParamsDestroy(h->ip);
+  if (h->res) cuvsResourcesDestroy(h->res);
+  free(h);
+  fprintf(stderr, "[seekdb_cuvs] graph restore %s failed: %s\n", stage, error);
   return NULL;
 }
 

@@ -11,7 +11,11 @@
 #include <set>
 #include <vector>
 
-struct MockIndex { std::vector<float> base; long n = 0, dim = 0; };
+struct MockIndex {
+  std::vector<float> base;
+  std::vector<unsigned> graph;
+  long n = 0, dim = 0, degree = 0;
+};
 
 namespace {
 MockStats stats;
@@ -20,6 +24,7 @@ int copy_failure = 0;
 int free_failures = 0;
 std::size_t default_itopk = 64;
 std::set<cuvsResources_t> resources;
+std::set<MockIndex*> indexes;
 struct Allocation { std::size_t bytes; cuvsResources_t owner; };
 std::map<void*, Allocation> allocations;
 
@@ -41,7 +46,20 @@ bool device_region(const void* pointer, std::size_t bytes)
     if (address >= start && address - start <= item.second.bytes
         && bytes <= item.second.bytes - (address - start)) return true;
   }
+  for (const auto* index : indexes) {
+    const auto start = reinterpret_cast<uintptr_t>(index->graph.data());
+    const auto length = index->graph.size() * sizeof(unsigned);
+    if (length && address >= start && address - start <= length
+        && bytes <= length - (address - start)) return true;
+  }
   return false;
+}
+void make_graph(MockIndex* index)
+{
+  index->degree = std::min(128L, index->n - 1);
+  index->graph.resize(index->n * index->degree);
+  for (long row = 0; row < index->n; ++row) for (long col = 0; col < index->degree; ++col)
+    index->graph[row * index->degree + col] = unsigned((row + col + 1) % index->n);
 }
 void tensor(const DLManagedTensor* value, int type, int code)
 {
@@ -61,7 +79,7 @@ void tensor(const DLManagedTensor* value, int type, int code)
 void mock_reset()
 {
   require(!stats.resources && !stats.index_params && !stats.indexes
-          && !stats.search_params && allocations.empty());
+          && !stats.search_params && !stats.graph_views && allocations.empty() && indexes.empty());
   stats = MockStats{};
   failure = Failure::None;
   copy_failure = 0;
@@ -125,11 +143,11 @@ cuvsError_t cuvsCagraIndexParamsDestroy(cuvsCagraIndexParams_t value)
 cuvsError_t cuvsCagraIndexCreate(cuvsCagraIndex_t* value)
 {
   if (fail(Failure::Index)) return CUVS_ERROR;
-  *value = new MockIndex; ++stats.indexes;
+  *value = new MockIndex; indexes.insert(*value); ++stats.indexes;
   return fail(Failure::IndexAfterCreate) ? CUVS_ERROR : CUVS_SUCCESS;
 }
 cuvsError_t cuvsCagraIndexDestroy(cuvsCagraIndex_t value)
-{ require(value); delete value; --stats.indexes; return CUVS_SUCCESS; }
+{ require(value && indexes.erase(value) == 1); delete value; --stats.indexes; return CUVS_SUCCESS; }
 cuvsError_t cuvsCagraBuild(cuvsResources_t owner, cuvsCagraIndexParams_t params,
                           DLManagedTensor* dataset, cuvsCagraIndex_t index)
 {
@@ -141,6 +159,7 @@ cuvsError_t cuvsCagraBuild(cuvsResources_t owner, cuvsCagraIndexParams_t params,
   index->n = dataset->dl_tensor.shape[0]; index->dim = dataset->dl_tensor.shape[1];
   const auto* base = static_cast<float*>(dataset->dl_tensor.data);
   index->base.assign(base, base + index->n * index->dim);
+  make_graph(index);
   ++stats.builds; return CUVS_SUCCESS;
 }
 cuvsError_t cuvsCagraSearchParamsCreate(cuvsCagraSearchParams_t* value)
@@ -226,6 +245,7 @@ cuvsError_t cuvsCagraDeserialize(cuvsResources_t owner, const char* filename, cu
     index->n = header[1]; index->dim = header[2];
     index->base.resize(index->n * index->dim);
     ok = std::fread(index->base.data(), sizeof(float), index->base.size(), file) == index->base.size();
+    make_graph(index);
   }
   std::fclose(file);
   if (!ok || fail(Failure::DeserializeAfterLoad)) return CUVS_ERROR;
@@ -244,11 +264,57 @@ cuvsError_t cuvsCagraIndexGetDims(cuvsCagraIndex_t index, int64_t* dim)
   if (fail(Failure::GetDims)) return CUVS_ERROR;
   *dim = index->dim; return CUVS_SUCCESS;
 }
+cuvsError_t cuvsCagraIndexGetGraph(cuvsCagraIndex_t index, DLManagedTensor* graph)
+{
+  require(index && graph && !index->graph.empty());
+  if (fail(Failure::GetGraph)) return CUVS_ERROR;
+  *graph = DLManagedTensor{};
+  graph->dl_tensor.data = index->graph.data();
+  graph->dl_tensor.device = {kDLCUDA, 0};
+  graph->dl_tensor.ndim = 2;
+  graph->dl_tensor.dtype = {kDLUInt, 32, 1};
+  graph->dl_tensor.shape = new int64_t[4]{index->n, index->degree, index->degree, 1};
+  graph->dl_tensor.strides = graph->dl_tensor.shape + 2;
+  graph->deleter = [](DLManagedTensor* view) {
+    delete[] view->dl_tensor.shape;
+    --stats.graph_views;
+  };
+  ++stats.graph_views;
+  if (fail(Failure::GraphViewAfterCreate)) return CUVS_ERROR;
+  if (fail(Failure::BadGraphShape)) ++graph->dl_tensor.shape[0];
+  if (fail(Failure::NonContiguousGraph)) ++graph->dl_tensor.strides[0];
+  return CUVS_SUCCESS;
+}
+cuvsError_t cuvsCagraIndexFromArgs(cuvsResources_t owner, cuvsDistanceType metric,
+                                 DLManagedTensor* graph, DLManagedTensor* dataset,
+                                 cuvsCagraIndex_t index)
+{
+  require(resources.count(owner) && index && metric == L2Expanded);
+  if (fail(Failure::FromGraph)) return CUVS_ERROR;
+  tensor(dataset, kDLCPU, kDLFloat); tensor(graph, kDLCPU, kDLUInt);
+  index->n = dataset->dl_tensor.shape[0]; index->dim = dataset->dl_tensor.shape[1];
+  index->degree = graph->dl_tensor.shape[1];
+  require(index->n == graph->dl_tensor.shape[0]);
+  const auto* base = static_cast<float*>(dataset->dl_tensor.data);
+  const auto* edges = static_cast<unsigned*>(graph->dl_tensor.data);
+  index->base.assign(base, base + index->n * index->dim);
+  index->graph.assign(edges, edges + index->n * index->degree);
+  if (fail(Failure::FromGraphAfterLoad)) return CUVS_ERROR;
+  ++stats.graph_restores;
+  return CUVS_SUCCESS;
+}
 cudaError_t cudaMemcpy(void* destination, const void* source, size_t bytes, cudaMemcpyKind kind)
 {
   require(destination && source && kind == cudaMemcpyDefault);
   if (copy_failure && --copy_failure == 0) return cudaErrorUnknown;
   require(device_region(source, bytes) || device_region(destination, bytes));
+  for (const auto* index : indexes) {
+    const auto address = reinterpret_cast<uintptr_t>(source);
+    const auto start = reinterpret_cast<uintptr_t>(index->graph.data());
+    if (!index->graph.empty() && address >= start && address - start < index->graph.size() * sizeof(unsigned)) {
+      ++stats.graph_copies; stats.graph_copy_bytes += bytes;
+    }
+  }
   std::memcpy(destination, source, bytes); return cudaSuccess;
 }
 }

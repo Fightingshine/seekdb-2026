@@ -59,6 +59,20 @@ class ProbeContract(unittest.TestCase):
             self.assertNotEqual(result.returncode, 0)
             self.assertIn('configuration mismatch', json.loads(candidate.read_text())['error'])
 
+    def test_compact_snapshot_and_legacy_baseline(self):
+        with tempfile.TemporaryDirectory() as folder:
+            baseline, output = Path(folder) / 'baseline.json', Path(folder) / 'compact.json'
+            self.assertEqual(self.run_probe(baseline).returncode, 0)
+            result = self.run_probe(output, '--snapshot-format', 'compact', '--baseline-report', str(baseline))
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+            report = json.loads(output.read_text())
+            self.assertEqual(report['snapshot_format'], 'compact')
+            self.assertEqual(report['snapshot_bytes'], 32 + 256 * (8 + 8 * 4 + 128 * 4))
+            self.assertEqual(report['snapshot_roundtrip'], 'PASS')
+            self.assertEqual(report['snapshot_reload']['snapshot_format'], 'compact')
+            self.assertEqual(report['quality'], report['snapshot_reload']['quality'])
+            self.assertFalse(report['gpu_execution_observed'])
+
     def test_fake_backend_never_passes_gpu_mode(self):
         with tempfile.TemporaryDirectory() as folder:
             output = Path(folder) / 'probe.json'

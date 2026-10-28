@@ -17,6 +17,7 @@ from pathlib import Path
 import platform
 import random
 import resource
+import struct
 import subprocess
 import sys
 import tempfile
@@ -129,9 +130,38 @@ def execute(args, report):
     lib.seekdb_cuvs_serialize.restype = ctypes.c_int
     lib.seekdb_cuvs_deserialize.argtypes = [ctypes.c_char_p, ctypes.c_long, ctypes.c_long]
     lib.seekdb_cuvs_deserialize.restype = ctypes.c_void_p
+    compact = args.snapshot_format == 'compact'
+    header = struct.Struct('=8sQiiq')
+    if compact:
+        lib.seekdb_cuvs_copy_graph.argtypes = [ctypes.c_void_p, ctypes.POINTER(unsigned),
+                                             ctypes.c_long, ctypes.c_long, ctypes.POINTER(ctypes.c_long)]
+        lib.seekdb_cuvs_copy_graph.restype = ctypes.c_int
+        lib.seekdb_cuvs_from_graph.argtypes = [float_pointer, ctypes.POINTER(unsigned), ctypes.c_long,
+                                             ctypes.c_long, ctypes.c_long]
+        lib.seekdb_cuvs_from_graph.restype = ctypes.c_void_p
     start = time.perf_counter()
     if args.load_snapshot:
-        handle = lib.seekdb_cuvs_deserialize(os.fsencode(args.load_snapshot), args.rows, args.dim)
+        if compact:
+            with args.load_snapshot.open('rb') as stream:
+                magic, graph_bytes, dim, degree, rows = header.unpack(stream.read(header.size))
+                if (magic != b'OBCUVS03' or rows != args.rows or dim != args.dim or not 0 < degree < rows
+                        or graph_bytes != rows * degree * 4):
+                    raise RuntimeError('Invalid compact snapshot header')
+                stored_ids = array('q'); stored_ids.fromfile(stream, rows)
+                if stored_ids != array('q', range(rows)):
+                    raise RuntimeError('Compact snapshot IDs changed')
+                stored_base = array('f'); stored_base.fromfile(stream, rows * dim)
+                if stored_base != base:
+                    raise RuntimeError('Compact snapshot FP32 payload changed')
+                graph = array('I'); graph.fromfile(stream, rows * degree)
+                if stream.read(1):
+                    raise RuntimeError('Unexpected compact snapshot trailing bytes')
+            source = (floating * len(stored_base)).from_buffer(stored_base)
+            edges = (unsigned * len(graph)).from_buffer(graph)
+            handle = lib.seekdb_cuvs_from_graph(source, edges, rows, dim, degree)
+            del source, edges, stored_base, graph
+        else:
+            handle = lib.seekdb_cuvs_deserialize(os.fsencode(args.load_snapshot), args.rows, args.dim)
         report['snapshot_reload_seconds_diagnostic'] = time.perf_counter() - start
     else:
         # Use a temporary host buffer, exercising the documented build ownership.
@@ -191,7 +221,23 @@ def execute(args, report):
         if not args.load_snapshot:
             with tempfile.TemporaryDirectory(prefix='v5-snapshot-', dir=args.output.parent) as directory:
                 snapshot = Path(directory) / 'cagra.snapshot'
-                if lib.seekdb_cuvs_serialize(handle, os.fsencode(snapshot)):
+                if compact:
+                    degree = ctypes.c_long()
+                    if lib.seekdb_cuvs_copy_graph(handle, None, 0, 0, ctypes.byref(degree)):
+                        raise RuntimeError('Compact graph shape query failed')
+                    with snapshot.open('wb') as stream:
+                        stream.write(header.pack(b'OBCUVS03', args.rows * degree.value * 4,
+                                                 args.dim, degree.value, args.rows))
+                        array('q', range(args.rows)).tofile(stream)
+                        base.tofile(stream)
+                        chunk_rows = max(1, 4 * 1024**2 // (degree.value * 4))
+                        for first in range(0, args.rows, chunk_rows):
+                            count = min(chunk_rows, args.rows - first)
+                            graph = (unsigned * (count * degree.value))()
+                            if lib.seekdb_cuvs_copy_graph(handle, graph, first, count, ctypes.byref(degree)):
+                                raise RuntimeError('Compact graph export failed')
+                            stream.write(bytes(graph))
+                elif lib.seekdb_cuvs_serialize(handle, os.fsencode(snapshot)):
                     raise RuntimeError('V5 snapshot serialization failed')
                 if not snapshot.is_file() or snapshot.stat().st_size == 0:
                     raise RuntimeError('V5 snapshot file is missing or empty')
@@ -203,6 +249,7 @@ def execute(args, report):
                 child_output = Path(directory) / 'reload.json'
                 command = [sys.executable, str(Path(__file__).resolve()), '--bridge', str(library),
                            '--output', str(child_output), '--load-snapshot', str(snapshot),
+                           '--snapshot-format', args.snapshot_format,
                            '--rows', str(args.rows), '--dim', str(args.dim), '--queries', str(args.queries),
                            '--ks', ','.join(map(str, args.ks)), '--seed', str(args.seed),
                            '--min-recall10', str(args.min_recall10)]
@@ -235,6 +282,7 @@ def main():
     parser.add_argument('--output', type=Path, required=True)
     parser.add_argument('--baseline-report', type=Path)
     parser.add_argument('--host-test', action='store_true')
+    parser.add_argument('--snapshot-format', choices=('legacy', 'compact'), default='legacy')
     parser.add_argument('--load-snapshot', type=Path, help=argparse.SUPPRESS)
     parser.add_argument('--rows', type=int, default=10000)
     parser.add_argument('--dim', type=int, default=128)
@@ -256,6 +304,7 @@ def main():
               'seed': args.seed, 'stage': 'snapshot_reload' if args.load_snapshot else 'build',
               'cases': [], 'quality': {}, 'gpu_execution_observed': False,
               'formal_benchmark': False, 'development_probe_only': True}
+    report['snapshot_format'] = args.snapshot_format
     save(args.output, report)
     try:
         execute(args, report)

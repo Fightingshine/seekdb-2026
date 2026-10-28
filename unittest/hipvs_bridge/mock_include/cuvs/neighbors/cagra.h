@@ -17,6 +17,7 @@ typedef MockSearchParams* cuvsCagraSearchParams_t;
 typedef struct MockIndex* cuvsCagraIndex_t;
 enum { NO_FILTER = 0 };
 typedef struct { int type; uintptr_t addr; } cuvsFilter;
+typedef enum { L2Expanded = 0 } cuvsDistanceType;
 cuvsError_t cuvsCagraIndexParamsCreate(cuvsCagraIndexParams_t* params);
 cuvsError_t cuvsCagraIndexParamsDestroy(cuvsCagraIndexParams_t params);
 cuvsError_t cuvsCagraIndexCreate(cuvsCagraIndex_t* index);
@@ -35,6 +36,10 @@ cuvsError_t cuvsCagraDeserialize(cuvsResources_t resources, const char* filename
                                cuvsCagraIndex_t index);
 cuvsError_t cuvsCagraIndexGetSize(cuvsCagraIndex_t index, int64_t* size);
 cuvsError_t cuvsCagraIndexGetDims(cuvsCagraIndex_t index, int64_t* dim);
+cuvsError_t cuvsCagraIndexGetGraph(cuvsCagraIndex_t index, DLManagedTensor* graph);
+cuvsError_t cuvsCagraIndexFromArgs(cuvsResources_t resources, cuvsDistanceType metric,
+                                DLManagedTensor* graph, DLManagedTensor* dataset,
+                                cuvsCagraIndex_t index);
 #ifdef __cplusplus
 }
 #endif

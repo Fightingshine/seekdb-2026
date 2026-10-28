@@ -27,7 +27,7 @@ void no_leaks()
 {
   const auto s = mock_stats();
   CHECK(!s.resources && !s.index_params && !s.indexes && !s.search_params
-        && !s.live_allocations && !s.live_bytes);
+        && !s.live_allocations && !s.live_bytes && !s.graph_views);
 }
 void search(void* handle, long nq = 1, long k = 2, bool distances = true, int rotation = 0)
 {
@@ -290,6 +290,60 @@ void invalid_shapes()
   CHECK(!mock_stats().builds && !mock_stats().allocations);
   no_leaks();
 }
+
+#ifndef SEEKDB_TEST_LEGACY_BRIDGE
+void graph_snapshot_contract()
+{
+  mock_reset();
+  long degree = 0;
+  std::vector<unsigned> graph;
+  {
+    Index index;
+    CHECK(seekdb_cuvs_copy_graph(index.handle, nullptr, 0, 0, &degree) == 0 && degree == 4);
+    graph.resize(5 * degree);
+    for (long row = 0; row < 5; ++row)
+      CHECK(seekdb_cuvs_copy_graph(index.handle, graph.data() + row * degree, row, 1, &degree) == 0);
+    for (long row = 0; row < 5; ++row) for (long col = 0; col < degree; ++col)
+      CHECK(graph[row * degree + col] == unsigned((row + col + 1) % 5));
+    CHECK(mock_stats().graph_copies == 5 && mock_stats().graph_copy_bytes == graph.size() * 4);
+    for (auto failure : {Failure::GetGraph, Failure::GraphViewAfterCreate,
+                         Failure::BadGraphShape, Failure::NonContiguousGraph}) {
+      mock_fail_next(failure);
+      CHECK(seekdb_cuvs_copy_graph(index.handle, graph.data(), 0, 5, &degree) != 0);
+      CHECK(!mock_stats().graph_views);
+    }
+    mock_fail_copy(1);
+    CHECK(seekdb_cuvs_copy_graph(index.handle, graph.data(), 0, 5, &degree) != 0);
+    CHECK(!mock_stats().graph_views);
+    long wrong_degree = 3;
+    CHECK(seekdb_cuvs_copy_graph(index.handle, graph.data(), 0, 5, &wrong_degree) != 0);
+    CHECK(seekdb_cuvs_copy_graph(index.handle, graph.data(), 4, 2, &degree) != 0);
+    CHECK(seekdb_cuvs_copy_graph(index.handle, graph.data(), -1, 1, &degree) != 0);
+    CHECK(seekdb_cuvs_copy_graph(index.handle, graph.data(), 0, 0, &degree) != 0);
+  }
+  no_leaks();
+  for (auto stage : {Failure::Resources, Failure::ResourcesAfterCreate, Failure::IndexParams,
+                     Failure::IndexParamsAfterCreate, Failure::Index, Failure::IndexAfterCreate,
+                     Failure::FromGraph, Failure::FromGraphAfterLoad}) {
+    mock_reset(); mock_fail_next(stage);
+    CHECK(!seekdb_cuvs_from_graph(base, graph.data(), 5, 3, degree)); no_leaks();
+  }
+  mock_reset();
+  auto vectors = std::vector<float>(base, base + 15);
+  void* loaded = seekdb_cuvs_from_graph(vectors.data(), graph.data(), 5, 3, degree);
+  CHECK(loaded && !mock_stats().builds && mock_stats().graph_restores == 1);
+  std::fill(vectors.begin(), vectors.end(), 999.0f);
+  std::vector<unsigned> exported(graph.size());
+  CHECK(seekdb_cuvs_copy_graph(loaded, exported.data(), 0, 5, &degree) == 0 && exported == graph);
+  std::fill(graph.begin(), graph.end(), UINT_MAX); // the restored index must own its data
+  search(loaded); seekdb_cuvs_free(loaded); no_leaks();
+  CHECK(!seekdb_cuvs_from_graph(base, graph.data(), 5, 3, degree));
+  CHECK(!seekdb_cuvs_from_graph(base, exported.data(), LONG_MAX, 3, degree));
+  CHECK(!seekdb_cuvs_from_graph(base, exported.data(), 5, 3, 5));
+  CHECK(!seekdb_cuvs_from_graph(base, exported.data(), 5, 3, 0));
+  no_leaks();
+}
+#endif
 }
 
 int main(int argc, char** argv)
@@ -313,5 +367,8 @@ int main(int argc, char** argv)
   invalid_shapes(); std::puts("PASS invalid_shapes");
   v5_search_parameters(); std::puts("PASS v5_search_parameters");
   snapshot_roundtrip_and_failures(); std::puts("PASS snapshot_roundtrip_and_failures");
+#ifndef SEEKDB_TEST_LEGACY_BRIDGE
+  graph_snapshot_contract(); std::puts("PASS graph_snapshot_contract");
+#endif
   std::puts("Host API contract checks passed; GPU execution and Recall remain untested.");
 }

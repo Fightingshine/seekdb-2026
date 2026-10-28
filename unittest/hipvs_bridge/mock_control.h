@@ -5,7 +5,8 @@ enum class Failure {
   None, Resources, IndexParams, Index, Build, Allocate, SearchParams, Search, Free,
   ResourcesAfterCreate, IndexParamsAfterCreate, IndexAfterCreate, SearchParamsAfterCreate,
   AllocateAfterCreate, Serialize, Deserialize, DeserializeAfterLoad, GetSize, GetDims,
-  DuplicateNeighbor, OutOfRangeNeighbor, NanDistance
+  DuplicateNeighbor, OutOfRangeNeighbor, NanDistance,
+  GetGraph, GraphViewAfterCreate, BadGraphShape, NonContiguousGraph, FromGraph, FromGraphAfterLoad
 };
 struct MockStats {
   int resources = 0, index_params = 0, indexes = 0, search_params = 0;
@@ -13,6 +14,8 @@ struct MockStats {
   int live_allocations = 0, peak_allocations = 0;
   std::size_t live_bytes = 0, peak_bytes = 0;
   int serializes = 0, deserializes = 0;
+  int graph_views = 0, graph_copies = 0, graph_restores = 0;
+  std::size_t graph_copy_bytes = 0;
   std::size_t last_itopk_size = 0, last_search_width = 0;
 };
 void mock_reset();

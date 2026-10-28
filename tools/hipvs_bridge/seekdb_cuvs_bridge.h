@@ -31,6 +31,15 @@ void  seekdb_cuvs_free(void* handle);
  * handle starts with no search scratch; n/dim must match the stored snapshot. */
 int seekdb_cuvs_serialize(void* handle, const char* filename);
 void* seekdb_cuvs_deserialize(const char* filename, long n, long dim);
+/* Compact snapshots store one FP32 dataset plus the unchanged uint32 GPU graph.
+ * copy_graph(NULL output) obtains the degree. Otherwise *degree must match and
+ * output holds rows*degree values starting at first_row. The handle is borrowed.
+ * from_graph copies both host arrays into a new GPU index without building one;
+ * inputs may be freed on return. These APIs always use FP32 and L2Expanded. */
+int seekdb_cuvs_copy_graph(void* handle, unsigned int* output, long first_row,
+                           long rows, long* degree);
+void* seekdb_cuvs_from_graph(const float* base, const unsigned int* graph,
+                              long n, long dim, long degree);
 #ifdef __cplusplus
 }
 #endif

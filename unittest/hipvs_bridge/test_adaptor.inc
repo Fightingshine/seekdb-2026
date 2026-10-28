@@ -15,7 +15,7 @@ std::vector<int64_t> labels() {
 void check_clean() {
   CHECK(g_ob_cuvs_reg.empty());
   const auto stats = mock_stats();
-  CHECK(!stats.resources && !stats.indexes && !stats.index_params && !stats.search_params && !stats.live_allocations);
+  CHECK(!stats.resources && !stats.indexes && !stats.index_params && !stats.search_params && !stats.live_allocations && !stats.graph_views);
 }
 void query_ok(void *key, long k = 10) {
   vsag::Allocator allocator;
@@ -34,24 +34,24 @@ std::string create_snapshot(void *key) {
   CHECK(ob_cuvs_serialize(key, stream, rc) && rc == OB_SUCCESS);
   CHECK(mock_stats().builds >= 1);
   const std::string result = stream.str();
-  CHECK(result.compare(0, 8, "OBCUVS02") == 0);
+  CHECK(result.compare(0, 8, "OBCUVS03") == 0);
   return result;
 }
 void load_snapshot(void *key, const std::string &snapshot) {
   std::istringstream stream(snapshot, std::ios::binary); char magic[8]; stream.read(magic, 8);
-  CHECK(ob_cuvs_deserialize(key, 3, stream) == OB_SUCCESS);
+  CHECK(ob_cuvs_deserialize(key, 3, stream, ob_cuvs_snapshot_version(magic) == 3) == OB_SUCCESS);
   CHECK(ob_cuvs_marked(key));
 }
 void lifecycle() {
   mock_reset(); int key = 0;
   const std::string snapshot = create_snapshot(&key);
-  CHECK(mock_stats().builds == 1 && mock_stats().serializes == 1);
+  CHECK(mock_stats().builds == 1 && mock_stats().serializes == 0 && mock_stats().graph_copies == 1);
   for (int i = 0; i < 32; ++i) query_ok(&key, i % 2 ? 100 : 10);
   CHECK(adaptor_thread_creations == 1);
   CHECK(g_ob_cuvs_reg[&key]->query_offsets_.capacity() >= 100);
   ob_cuvs_erase(&key); check_clean();
   mock_reset(); load_snapshot(&key, snapshot);
-  CHECK(mock_stats().builds == 0 && mock_stats().deserializes == 1);
+  CHECK(mock_stats().builds == 0 && mock_stats().deserializes == 0 && mock_stats().graph_restores == 1);
   for (int i = 0; i < 16; ++i) query_ok(&key);
   CHECK(mock_stats().builds == 0 && adaptor_thread_creations == 1);
   ob_cuvs_erase(&key); check_clean();
@@ -156,10 +156,75 @@ void malformed_snapshots() {
   std::string snapshot = create_snapshot(&key); ob_cuvs_erase(&key); check_clean();
   for (std::size_t cut : {std::size_t(8), std::size_t(15), std::size_t(31), snapshot.size() - 1}) {
     std::istringstream stream(snapshot.substr(8, cut - 8), std::ios::binary);
-    CHECK(ob_cuvs_deserialize(&key, 3, stream) != OB_SUCCESS); check_clean();
+    CHECK(ob_cuvs_deserialize(&key, 3, stream, true) != OB_SUCCESS); check_clean();
   }
   std::istringstream wrong_dim(snapshot.substr(8), std::ios::binary);
-  CHECK(ob_cuvs_deserialize(&key, 4, wrong_dim) != OB_SUCCESS); check_clean();
+  CHECK(ob_cuvs_deserialize(&key, 4, wrong_dim, true) != OB_SUCCESS); check_clean();
+  for (int field : {8, 16, 20, 24, 32 + rows * (8 + 3 * 4)}) {
+    std::string corrupt = snapshot;
+    const uint32_t bad = UINT32_MAX;
+    std::memcpy(&corrupt[field], &bad, sizeof(bad));
+    std::istringstream stream(corrupt.substr(8), std::ios::binary);
+    CHECK(ob_cuvs_deserialize(&key, 3, stream, true) != OB_SUCCESS); check_clean();
+  }
+}
+void compact_and_legacy_snapshots() {
+  mock_reset(); int key = 0;
+  auto vectors = data(); auto ids = labels();
+  ob_cuvs_register(&key, vectors.data(), ids.data(), 3, rows);
+  // Construct the original OBCUVS02 wrapper using its unchanged bridge API.
+  ObCuvsSnapshotFile file;
+  ObCuvsSnapshotJob job{file.path_, g_ob_cuvs_reg[&key]->bridge_.get(), rows, 3, false, -1};
+  CHECK(ob_cuvs_snapshot_big_stack(job));
+  CHECK(fseeko(file.file_, 0, SEEK_END) == 0);
+  const uint64_t bytes = static_cast<uint64_t>(ftello(file.file_)); rewind(file.file_);
+  std::vector<char> payload(bytes); CHECK(fread(payload.data(), 1, bytes, file.file_) == bytes);
+  std::ostringstream old(std::ios::binary);
+  const int32_t dim = 3, reserved = 0; const int64_t n = rows;
+  CHECK(ob_cuvs_write(old, OB_CUVS_SNAPSHOT_MAGIC, 8) && ob_cuvs_write(old, &bytes, 8)
+        && ob_cuvs_write(old, &dim, 4) && ob_cuvs_write(old, &reserved, 4)
+        && ob_cuvs_write(old, &n, 8) && ob_cuvs_write(old, ids.data(), ids.size() * 8)
+        && ob_cuvs_write(old, vectors.data(), vectors.size() * 4)
+        && ob_cuvs_write(old, payload.data(), payload.size()));
+  ob_cuvs_erase(&key); check_clean();
+  mock_reset(); load_snapshot(&key, old.str()); query_ok(&key);
+  CHECK(mock_stats().builds == 0 && mock_stats().deserializes == 1);
+  std::ostringstream compact(std::ios::binary); int rc = 99;
+  CHECK(ob_cuvs_serialize(&key, compact, rc) && rc == OB_SUCCESS);
+  const auto snapshot = compact.str();
+  CHECK(snapshot.size() == 32 + rows * (8 + 3 * 4 + 128 * 4));
+  CHECK(snapshot.compare(0, 8, "OBCUVS03") == 0);
+  ob_cuvs_erase(&key); check_clean();
+  mock_reset(); load_snapshot(&key, snapshot); query_ok(&key);
+  std::ostringstream roundtrip(std::ios::binary);
+  CHECK(ob_cuvs_serialize(&key, roundtrip, rc) && rc == OB_SUCCESS && roundtrip.str() == snapshot);
+  CHECK(mock_stats().builds == 0 && mock_stats().graph_restores == 1 && !mock_stats().serializes);
+  for (auto failure : {Failure::GetGraph, Failure::GraphViewAfterCreate}) {
+    mock_fail_next(failure); std::ostringstream failed;
+    CHECK(ob_cuvs_serialize(&key, failed, rc) && rc != OB_SUCCESS && !mock_stats().graph_views);
+  }
+  mock_fail_copy(1); std::ostringstream failed;
+  CHECK(ob_cuvs_serialize(&key, failed, rc) && rc != OB_SUCCESS && !mock_stats().graph_views);
+  std::ostream bad_stream(nullptr);
+  CHECK(ob_cuvs_serialize(&key, bad_stream, rc) && rc != OB_SUCCESS);
+  ob_cuvs_erase(&key); check_clean();
+}
+void multi_chunk_snapshot() {
+  mock_reset(); int key = 0; constexpr int n = 8500, dim = 3;
+  std::vector<float> vectors(n * dim, 0); std::vector<int64_t> ids(n);
+  for (int row = 0; row < n; ++row) { vectors[row * dim] = float(row); ids[row] = -3LL * row - 999; }
+  ob_cuvs_add(&key, vectors.data(), ids.data(), dim, n);
+  std::ostringstream out(std::ios::binary); int rc = 99;
+  CHECK(ob_cuvs_serialize(&key, out, rc) && rc == OB_SUCCESS);
+  CHECK(mock_stats().builds == 1 && mock_stats().graph_copies == 2
+        && mock_stats().graph_copy_bytes == n * 128 * 4 && !mock_stats().serializes);
+  const auto snapshot = out.str(); ob_cuvs_erase(&key); check_clean(); mock_reset();
+  load_snapshot(&key, snapshot);
+  CHECK(g_ob_cuvs_reg[&key]->buf_ids_ == ids && g_ob_cuvs_reg[&key]->buf_vecs_ == vectors);
+  std::ostringstream restored(std::ios::binary);
+  CHECK(ob_cuvs_serialize(&key, restored, rc) && rc == OB_SUCCESS && restored.str() == snapshot);
+  CHECK(!mock_stats().builds && mock_stats().graph_restores == 1);
+  ob_cuvs_erase(&key); check_clean();
 }
 void fresh_process_reload(const char *program) {
   mock_reset(); int key = 0;
@@ -195,6 +260,8 @@ int main(int argc, char **argv) {
   invalid_results_are_not_published(); std::puts("PASS adaptor_result_integrity");
   large_requests_do_not_expand_idle_cache(); std::puts("PASS adaptor_large_request_cache_bound");
   malformed_snapshots(); std::puts("PASS adaptor_malformed_snapshots");
+  compact_and_legacy_snapshots(); std::puts("PASS adaptor_compact_and_legacy_snapshots");
+  multi_chunk_snapshot(); std::puts("PASS adaptor_multi_chunk_snapshot");
   fresh_process_reload(argv[0]); std::puts("PASS adaptor_fresh_process_reload");
   std::puts("Actual adaptor helper bodies + fake external APIs; no seekdb/SQL/GPU validation.");
 }
