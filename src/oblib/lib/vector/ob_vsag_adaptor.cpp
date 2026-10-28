@@ -551,17 +551,37 @@ static bool ob_cuvs_serialize(void *key, std::ostream &out, int &ret) {
   const int32_t dim32 = ent->dim_;
   const int32_t degree32 = static_cast<int32_t>(job.degree);
   const int64_t n64 = static_cast<int64_t>(n);
-  std::vector<uint16_t> half_vecs(ent->buf_vecs_.size());
+  // FP16 payload is only valid for finite values in the binary16 range.
+  // Fall back to the FP32 OBCUVS03 layout for large or non-finite inputs so a
+  // restart restores the original values exactly.
+  bool fp16_safe = true;
   for (size_t i = 0; i < ent->buf_vecs_.size(); ++i) {
-    half_vecs[i] = f32_to_f16_bits(ent->buf_vecs_[i]);
+    const float v = ent->buf_vecs_[i];
+    if (!std::isfinite(v) || std::fabs(v) > 65504.0f) {
+      fp16_safe = false;
+      break;
+    }
   }
-  if (!ob_cuvs_write(out, OB_CUVS_FP16_MAGIC, sizeof(OB_CUVS_FP16_MAGIC)) ||
+  std::vector<uint16_t> half_vecs;
+  const char *vec_magic = OB_CUVS_COMPACT_MAGIC;
+  const void *vec_data = ent->buf_vecs_.data();
+  size_t vec_bytes = ent->buf_vecs_.size() * sizeof(float);
+  if (fp16_safe) {
+    half_vecs.resize(ent->buf_vecs_.size());
+    for (size_t i = 0; i < ent->buf_vecs_.size(); ++i) {
+      half_vecs[i] = f32_to_f16_bits(ent->buf_vecs_[i]);
+    }
+    vec_magic = OB_CUVS_FP16_MAGIC;
+    vec_data = half_vecs.data();
+    vec_bytes = half_vecs.size() * sizeof(uint16_t);
+  }
+  if (!ob_cuvs_write(out, vec_magic, sizeof(OB_CUVS_FP16_MAGIC)) ||
       !ob_cuvs_write(out, &graph_bytes, sizeof(graph_bytes)) ||
       !ob_cuvs_write(out, &dim32, sizeof(dim32)) ||
       !ob_cuvs_write(out, &degree32, sizeof(degree32)) ||
       !ob_cuvs_write(out, &n64, sizeof(n64)) ||
       !ob_cuvs_write(out, ent->buf_ids_.data(), n * sizeof(int64_t)) ||
-      !ob_cuvs_write(out, half_vecs.data(), half_vecs.size() * sizeof(uint16_t))) {
+      !ob_cuvs_write(out, vec_data, vec_bytes)) {
     ret = OB_ERR_UNEXPECTED;
     LOG_WARN("[OBVSAG][cuVS] failed to write snapshot stream", K(ret), KP(key), K(n));
     return true;
@@ -583,7 +603,7 @@ static bool ob_cuvs_serialize(void *key, std::ostream &out, int &ret) {
   }
   const int64_t persist_us = ObTimeUtility::current_time() - start_us - build_us;
   LOG_INFO("[OBVSAG][cuVS] serialized GPU CAGRA snapshot", KP(key), K(n), K(dim32),
-           K(built), K(build_us), K(persist_us), K(graph_bytes), K(degree32));
+           K(built), K(build_us), K(persist_us), K(graph_bytes), K(degree32), K(fp16_safe));
   return true;
 }
 

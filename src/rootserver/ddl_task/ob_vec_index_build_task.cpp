@@ -1018,7 +1018,11 @@ int ObVecIndexBuildTask::wait_aux_table_complement()
   } else if (is_rebuild_index_ &&
             (ObDDLTaskStatus::WAIT_ROWKEY_VID_TABLE_COMPLEMENT == task_status_)) {
     state_finished = true;
-  } else if (!use_vid_ && ObDDLTaskStatus::WAIT_ROWKEY_VID_TABLE_COMPLEMENT == task_status_) {
+  } else if (!use_vid_ && ObDDLTaskStatus::WAIT_ROWKEY_VID_TABLE_COMPLEMENT == task_status_ &&
+             dependent_task_result_map_.size() == 0) {
+    // Only the old serial path can have nothing else to wait for here. The
+    // all-aux path submits delta/index-id/snapshot even when use_vid_ is false,
+    // so a non-empty map must still be drained before the index is queryable.
     state_finished = true;
   } else {
     int64_t finished_task_cnt = 0;
