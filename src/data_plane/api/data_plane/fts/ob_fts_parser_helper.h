@@ -160,7 +160,16 @@ public:
   int init(
       common::ObIAllocator *allocator,
       const common::ObString &parser_name,
-      const common::ObString &parser_properties);
+      const common::ObString &parser_properties,
+      bool reuse_parser = false);
+  int init(common::ObIAllocator *allocator, const ObFTParser &parser,
+           const ObFTParserProperty &property, bool reuse_parser = false,
+           common::ObIAllocator *state_allocator = nullptr);
+  bool is_inited() const { return is_inited_; }
+  bool matches(const ObFTParser &parser, const ObFTParserProperty &property) const
+  { return is_inited_ && parser_name_ == parser && parser_property_.is_equal(property); }
+  void set_output_allocator(common::ObIAllocator *allocator) { allocator_ = allocator; }
+  void release_document();
   /**
    * Split document into multiple words
    *
@@ -207,7 +216,7 @@ public:
   TO_STRING_KV(KP_(allocator), K_(parser_name), KP_(parser_desc), K_(is_inited));
 
 private:
-  static int segment(
+  int segment(
       const ObFTParserProperty &property,
       const int64_t parser_version,
       const ObIFTParserDesc *parser_desc,
@@ -215,7 +224,7 @@ private:
       const char *fulltext,
       const int64_t fulltext_len,
       common::ObIAllocator &allocator,
-      ObAddWord &add_word);
+      ObAddWord &add_word, bool allow_reuse = true) const;
   int set_add_word_flag(const ObIFTParserDesc &ftparser_desc);
 private:
   common::ObIAllocator *allocator_;
@@ -224,6 +233,10 @@ private:
   ObAddWordFlag add_word_flag_;
   ObFTParserProperty parser_property_;
   bool is_inited_;
+  mutable common::ObFIFOAllocator *parser_allocator_;
+  common::ObIAllocator *state_allocator_;
+  mutable ObITokenIterator *cached_iter_;
+  mutable const ObCharsetInfo *cached_cs_;
 
 private:
   static constexpr const char *ENTRY_NAME_DOC_LEN = "doc_len";

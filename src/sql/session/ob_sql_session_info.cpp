@@ -19,6 +19,7 @@
 #include "config_bridge.h"
 #include <new>
 #include "data_plane/ob_iter_cache_api.h"
+#include "data_plane/fts/ob_tokenize_runtime.h"
 #include "data_plane/ob_tx_ctx_cache_api.h"
 #include "data_plane/transaction/ob_i_read_timestamp_service.h"
 #include "lib/stat/ob_diagnostic_info_guard.h"
@@ -242,8 +243,34 @@ int ObSQLSessionInfo::test_init(uint32_t version, uint32_t sessid,
   return ret;
 }
 
+storage::TokenizeSessionState *ObSQLSessionInfo::get_tokenize_state()
+{
+  storage::TokenizeSessionState *state = ATOMIC_LOAD(&tokenize_state_);
+  if (nullptr == state) {
+    storage::TokenizeSessionState *created = storage::TokenizeSessionState::create();
+    if (nullptr != created) {
+      if (ATOMIC_BCAS(&tokenize_state_, static_cast<storage::TokenizeSessionState *>(nullptr), created)) {
+        state = created;
+      } else {
+        storage::TokenizeSessionState::destroy(created);
+        state = ATOMIC_LOAD(&tokenize_state_);
+      }
+    }
+  }
+  return state;
+}
+
+void ObSQLSessionInfo::clear_tokenize_state()
+{
+  // Reset/disconnect already excludes active executions. Publish an empty slot
+  // before destruction; session serialization never includes this pointer.
+  storage::TokenizeSessionState *state = __atomic_exchange_n(&tokenize_state_, nullptr, __ATOMIC_ACQ_REL);
+  storage::TokenizeSessionState::destroy(state);
+}
+
 void ObSQLSessionInfo::reset(bool skip_sys_var)
 {
+  clear_tokenize_state();
   if (is_inited_) {
     // ObVersionProvider::reset();
     warnings_buf_.reset();
@@ -494,6 +521,7 @@ bool ObSQLSessionInfo::is_sqlstat_enabled()
 
 void ObSQLSessionInfo::destroy(bool skip_sys_var)
 {
+  clear_tokenize_state();
   if (is_inited_) {
     int ret = OB_SUCCESS;
     // The deserialized session should not do end_trans etc cleanup work

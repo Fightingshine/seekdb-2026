@@ -19,6 +19,7 @@
 #define USING_LOG_PREFIX STORAGE_FTS
 
 #include "storage/fts/ob_fts_parser_helper.h"
+#include "data_plane/fts/ob_tokenize_runtime.h"
 
 #include "common/json_type/ob_json_tree.h"
 #include "share/ob_force_print_log.h"
@@ -263,15 +264,17 @@ int ObFTParseHelper::segment(
     const char *ft,
     const int64_t ft_len,
     common::ObIAllocator &allocator,
-    ObAddWord &add_word)
+    ObAddWord &add_word, bool allow_reuse) const
 {
   int ret = OB_SUCCESS;
   if (OB_UNLIKELY(parser_version < 0 || nullptr == parser_desc || nullptr == cs || nullptr == ft || 0 >= ft_len)) {
     ret = OB_INVALID_ARGUMENT;
   } else {
     ObFTParserParam param;
-    ObITokenIterator *iter = nullptr;
-    param.allocator_ = &allocator;
+    ObITokenIterator *iter = allow_reuse ? cached_iter_ : nullptr;
+    const bool reuse_parser = (nullptr != parser_allocator_ && parser_allocator_->is_inited()) && allow_reuse;
+    param.allocator_ = reuse_parser ? parser_allocator_ : &allocator;
+    param.output_allocator_ = &allocator;
     param.cs_ = cs;
     param.fulltext_ = ft;
     param.ft_length_ = ft_len;
@@ -282,7 +285,24 @@ int ObFTParseHelper::segment(
     param.min_ngram_size_ = property.min_ngram_token_size_;
     param.max_ngram_size_ = property.max_ngram_token_size_;
 
-    if (OB_FAIL(parser_desc->segment(&param, iter))) {
+    if (nullptr != iter && cached_cs_ != cs) {
+      parser_desc->free_token_iter(&param, iter);
+      iter = nullptr;
+      cached_iter_ = nullptr;
+      cached_cs_ = nullptr;
+    }
+    if (nullptr != iter) {
+      ret = iter->reuse_parser(param);
+      if (OB_STATE_NOT_MATCH == ret || OB_NOT_SUPPORTED == ret) {
+        parser_desc->free_token_iter(&param, iter);
+        iter = nullptr;
+        cached_iter_ = nullptr;
+        cached_cs_ = nullptr;
+        ret = OB_SUCCESS;
+      }
+    }
+    if (OB_SUCC(ret) && nullptr == iter) { ret = parser_desc->segment(&param, iter); }
+    if (OB_FAIL(ret)) {
     } else if (OB_ISNULL(iter)) {
       ret = OB_ERR_UNEXPECTED;
     } else {
@@ -302,8 +322,13 @@ int ObFTParseHelper::segment(
       }
     }
     if (OB_NOT_NULL(iter)) {
-      parser_desc->free_token_iter(&param, iter);
-      iter = nullptr;
+      if (reuse_parser && OB_SUCC(ret)) {
+        cached_iter_ = iter;
+        cached_cs_ = cs;
+      } else {
+        parser_desc->free_token_iter(&param, iter);
+        if (allow_reuse) { cached_iter_ = nullptr; cached_cs_ = nullptr; }
+      }
     }
   }
   return ret;
@@ -315,7 +340,11 @@ ObFTParseHelper::ObFTParseHelper()
     parser_name_(),
     add_word_flag_(),
     parser_property_(),
-    is_inited_(false)
+    is_inited_(false),
+    parser_allocator_(nullptr),
+    state_allocator_(nullptr),
+    cached_iter_(nullptr),
+    cached_cs_(nullptr)
 {
 }
 
@@ -324,34 +353,94 @@ ObFTParseHelper::~ObFTParseHelper()
   reset();
 }
 
-int ObFTParseHelper::init(
-    common::ObIAllocator *allocator,
-    const common::ObString &parser_name,
-    const common::ObString &parser_properties)
+int ObFTParseHelper::init(common::ObIAllocator *allocator,
+                           const common::ObString &parser_name,
+                           const common::ObString &parser_properties,
+                           bool reuse_parser)
 {
   int ret = OB_SUCCESS;
-  if (OB_UNLIKELY(is_inited_)) {
+  ObFTParser parser;
+  ObFTParserProperty property;
+  if (is_inited_) {
     ret = OB_INIT_TWICE;
-  } else if (OB_ISNULL(allocator) || OB_UNLIKELY(parser_name.empty())) {
+  } else if (nullptr == allocator || parser_name.empty()) {
     ret = OB_INVALID_ARGUMENT;
-  } else if (OB_FAIL(parser_name_.parse_from_str(parser_name.ptr(), parser_name.length()))) {
-  } else if (OB_FAIL(parser_property_.parse_for_parser_helper(parser_name_, parser_properties))) {
-  } else if (OB_FAIL(parser_name_.get_desc(parser_desc_))) {
-  } else if (OB_ISNULL(parser_desc_)) {
-    ret = OB_ERR_UNEXPECTED;
-  } else if (OB_FAIL(set_add_word_flag(*parser_desc_))) {
+  } else if (OB_FAIL(parser.parse_from_str(parser_name.ptr(), parser_name.length()))) {
+  } else if (OB_FAIL(property.parse_for_parser_helper(parser, parser_properties))) {
   } else {
-    allocator_ = allocator;
-    is_inited_ = true;
-  }
-  if (OB_FAIL(ret) && OB_UNLIKELY(!is_inited_)) {
-    reset();
+    ret = init(allocator, parser, property, reuse_parser);
   }
   return ret;
 }
 
+int ObFTParseHelper::init(common::ObIAllocator *allocator, const ObFTParser &parser,
+                           const ObFTParserProperty &property, bool reuse_parser,
+                           common::ObIAllocator *state_allocator)
+{
+  int ret = OB_SUCCESS;
+  if (is_inited_) {
+    ret = OB_INIT_TWICE;
+  } else if (nullptr == allocator || !parser.is_valid()) {
+    ret = OB_INVALID_ARGUMENT;
+  } else {
+    parser_name_ = parser;
+    parser_property_ = property;
+    if (OB_FAIL(parser_name_.get_desc(parser_desc_))) {
+    } else if (OB_ISNULL(parser_desc_)) {
+      ret = OB_ERR_UNEXPECTED;
+    } else if (OB_FAIL(set_add_word_flag(*parser_desc_))) {
+    } else if (reuse_parser && (parser.is_ik() || parser.is_beng())) {
+      common::ObMalloc default_allocator;
+      state_allocator_ = state_allocator;
+      common::ObIAllocator &owner = nullptr == state_allocator_ ? default_allocator : *state_allocator_;
+      void *mem = owner.alloc_align(sizeof(common::ObFIFOAllocator), alignof(common::ObFIFOAllocator));
+      if (nullptr == mem) {
+        ret = OB_ALLOCATE_MEMORY_FAILED;
+      } else if (FALSE_IT(parser_allocator_ = new (mem) common::ObFIFOAllocator())) {
+      } else if (OB_FAIL(parser_allocator_->init(state_allocator, OB_MALLOC_NORMAL_BLOCK_SIZE,
+                    ObMemAttr("FTParserReuse"), 0, OB_MALLOC_NORMAL_BLOCK_SIZE,
+                    TokenizeBudgetAllocator::LIMIT))) {
+      } else {
+        // Configuration strings may belong to a temporary SQL parameter arena.
+        for (ObString *str : {&parser_property_.dict_table_, &parser_property_.stopword_table_,
+                              &parser_property_.quantifier_table_}) {
+          if (OB_SUCC(ret) && !str->empty()) {
+            char *buf = static_cast<char *>(parser_allocator_->alloc(str->length()));
+            if (nullptr == buf) { ret = OB_ALLOCATE_MEMORY_FAILED; }
+            else { MEMCPY(buf, str->ptr(), str->length()); str->assign_ptr(buf, str->length()); }
+          }
+        }
+      }
+    }
+    if (OB_SUCC(ret)) { allocator_ = allocator; is_inited_ = true; }
+  }
+  if (OB_FAIL(ret)) { reset(); }
+  return ret;
+}
+
+void ObFTParseHelper::release_document()
+{
+  if (nullptr != cached_iter_) { cached_iter_->release_document(); }
+  allocator_ = nullptr;
+}
+
 void ObFTParseHelper::reset()
 {
+  if (nullptr != cached_iter_ && nullptr != parser_desc_) {
+    ObFTParserParam param;
+    param.allocator_ = parser_allocator_;
+    parser_desc_->free_token_iter(&param, cached_iter_);
+  }
+  cached_iter_ = nullptr;
+  cached_cs_ = nullptr;
+  if (nullptr != parser_allocator_) {
+    parser_allocator_->~ObFIFOAllocator();
+    common::ObMalloc default_allocator;
+    common::ObIAllocator &owner = nullptr == state_allocator_ ? default_allocator : *state_allocator_;
+    owner.free_align(parser_allocator_);
+    parser_allocator_ = nullptr;
+  }
+  state_allocator_ = nullptr;
   parser_desc_ = nullptr;
   allocator_ = nullptr;
   add_word_flag_.clear();
@@ -390,6 +479,13 @@ int ObFTParseHelper::segment(
                     add_word))) {
     } else {
       doc_length = add_word.get_add_word_count();
+    }
+    if (OB_ALLOCATE_MEMORY_FAILED == ret && (nullptr != parser_allocator_ && parser_allocator_->is_inited())) {
+      words.reuse();
+      ObAddWord replay(parser_property_, meta, add_word_flag_, *allocator_, words);
+      if (OB_FAIL(segment(parser_property_, parser_name_.get_parser_version(), parser_desc_,
+                          cs, fulltext, fulltext_len, *allocator_, replay, false))) {
+      } else { doc_length = replay.get_add_word_count(); }
     }
   }
   LOG_DEBUG("ft parse segment", K(ret), K(type), K(add_word_flag_), K(parser_name_),
@@ -509,6 +605,278 @@ int ObFTParseHelper::set_add_word_flag(const ObIFTParserDesc &ftparser_desc)
 {
   int ret = OB_SUCCESS;
   if (OB_FAIL(ftparser_desc.get_add_word_flag(add_word_flag_))) {
+  }
+  return ret;
+}
+
+namespace {
+std::atomic<int64_t> tokenize_reserved_bytes{0};
+constexpr int64_t TOKENIZE_INSTANCE_BUDGET = 16 * 1024 * 1024;
+}
+
+bool TokenizeConfigKey::same_parser(const TokenizeConfigKey &other) const
+{
+  return arg_count_ == other.arg_count_ && parser_null_ == other.parser_null_
+      && parser_type_ == other.parser_type_ && parser_collation_ == other.parser_collation_
+      && collation_ == other.collation_ && sql_mode_ == other.sql_mode_
+      && parser_ == other.parser_;
+}
+
+bool TokenizeConfigKey::operator==(const TokenizeConfigKey &other) const
+{
+  return cacheable_ && other.cacheable_ && same_parser(other)
+      && options_null_ == other.options_null_ && options_type_ == other.options_type_
+      && options_collation_ == other.options_collation_ && options_ == other.options_;
+}
+
+void *TokenizeBudgetAllocator::alloc(int64_t size)
+{
+  void *result = nullptr;
+  if (size <= 0 || size > LIMIT - static_cast<int64_t>(sizeof(Header)) - bytes_) {
+    exhausted_ = true;
+  } else {
+    const int64_t bytes = size + sizeof(Header);
+    Header *header = static_cast<Header *>(common::ob_malloc(bytes, ObMemAttr("TokenizeState")));
+    if (nullptr == header) { exhausted_ = true; }
+    else { header->bytes_ = bytes; bytes_ += bytes; result = header + 1; }
+  }
+  return result;
+}
+
+void TokenizeBudgetAllocator::free(void *ptr)
+{
+  if (nullptr != ptr) {
+    Header *header = static_cast<Header *>(ptr) - 1;
+    bytes_ -= header->bytes_;
+    common::ob_free(header);
+  }
+}
+
+
+int64_t TokenizeResultCache::key_length(const TokenizeConfigKey &key, int64_t output_mode,
+                                        const ObString &text, int64_t epoch)
+{
+  // Must match write_key byte for byte: four int64 scalars, three int64 length prefixes,
+  // three int64 string prefixes, two 4-byte types and two flag bytes = 90 fixed bytes.
+  return sizeof(int64_t) * 10 + sizeof(int32_t) * 2 + sizeof(uint8_t) * 2
+      + key.parser_.length() + key.options_.length() + text.length();
+}
+
+void TokenizeResultCache::write_key(const TokenizeConfigKey &key, int64_t output_mode,
+                                    const ObString &text, int64_t epoch, char *dst)
+{
+  char *p = dst;
+  auto put = [&p](const void *src, int64_t n) { MEMCPY(p, src, n); p += n; };
+  auto put_len = [&p](int64_t n) { MEMCPY(p, &n, sizeof(n)); p += sizeof(n); };
+  auto put_str = [&p](const ObString &v) {
+    int64_t n = v.length();
+    MEMCPY(p, &n, sizeof(n)); p += sizeof(n);
+    if (n > 0) { MEMCPY(p, v.ptr(), n); p += n; }
+  };
+  put(&epoch, sizeof(epoch));
+  put(&output_mode, sizeof(output_mode));
+  put(&key.sql_mode_, sizeof(key.sql_mode_));
+  put(&key.arg_count_, sizeof(key.arg_count_));
+  put(&key.parser_type_, sizeof(key.parser_type_));
+  put(&key.options_type_, sizeof(key.options_type_));
+  put_len(key.collation_);
+  put_len(key.parser_collation_);
+  put_len(key.options_collation_);
+  const uint8_t flags[2] = {static_cast<uint8_t>(key.parser_null_ ? 1 : 0),
+                            static_cast<uint8_t>(key.options_null_ ? 1 : 0)};
+  put(flags, sizeof(flags));
+  put_str(key.parser_);
+  put_str(key.options_);
+  put_str(text);
+}
+
+bool TokenizeResultCache::find(const TokenizeConfigKey &key, int64_t output_mode,
+                               const ObString &text, int64_t epoch, ObString &value)
+{
+  bool hit = false;
+  if (!disabled_ && count_ > 0 && text.length() <= MAX_TEXT_BYTES) {
+    const int64_t len = key_length(key, output_mode, text, epoch);
+    if (len <= MAX_KEY_BYTES) {
+      write_key(key, output_mode, text, epoch, key_scratch_);
+      for (int64_t i = 0; !hit && i < ENTRY_COUNT; ++i) {
+        const Entry &entry = entries_[i];
+        if (nullptr != entry.key_ && entry.key_len_ == len
+            && 0 == MEMCMP(entry.key_, key_scratch_, len)) {
+          value = entry.value_;
+          hit = true;
+        }
+      }
+    }
+  }
+  return hit;
+}
+
+int TokenizeResultCache::remember(const TokenizeConfigKey &key, int64_t output_mode,
+                                  const ObString &text, int64_t epoch, const ObString &value)
+{
+  int ret = OB_SUCCESS;
+  if (!disabled_ && text.length() <= MAX_TEXT_BYTES && value.length() > 0
+      && value.length() <= MAX_VALUE_BYTES) {
+    const int64_t key_len = key_length(key, output_mode, text, epoch);
+    const int64_t need = key_len + value.length();
+    if (key_len > MAX_KEY_BYTES) {
+      // Too large to key exactly; keep the memo available for other inputs.
+    } else if (used_ + need > MAX_TOTAL_BYTES) {
+      reset();  // coarse eviction: a bounded memo keeps whole-set invalidation
+    }
+    if (OB_SUCC(ret) && !disabled_ && key_len <= MAX_KEY_BYTES) {
+      char *buffer = static_cast<char *>(arena_.alloc(need));
+      if (nullptr == buffer) {
+        disabled_ = true;
+      } else {
+        write_key(key, output_mode, text, epoch, buffer);
+        MEMCPY(buffer + key_len, value.ptr(), value.length());
+        Entry &entry = entries_[next_entry_];
+        entry.key_ = buffer;
+        entry.key_len_ = key_len;
+        entry.value_.assign_ptr(buffer + key_len, value.length());
+        next_entry_ = (next_entry_ + 1) % ENTRY_COUNT;
+        ++count_;
+        used_ += need;
+      }
+    }
+  }
+  return ret;
+}
+
+void TokenizeResultCache::reset()
+{
+  arena_.reset();
+  for (int64_t i = 0; i < ENTRY_COUNT; ++i) {
+    entries_[i].key_ = nullptr;
+    entries_[i].key_len_ = 0;
+    entries_[i].value_.reset();
+  }
+  next_entry_ = 0;
+  count_ = 0;
+  used_ = 0;
+}
+
+int64_t TokenizeSessionState::reservation()
+{
+  // Hash nodes are freed on release. Account for retained buckets, bounded
+  // pages/configurations, the state object, and allocator bookkeeping.
+  return sizeof(TokenizeSessionState) + TokenizeBudgetAllocator::LIMIT + 64 * 1024
+      + TokenizeResultCache::MAX_TOTAL_BYTES
+      + common::hash::cal_next_prime(997) * sizeof(ObFTWordMap::hashtable::hashbucket);
+}
+
+TokenizeSessionState *TokenizeSessionState::create()
+{
+  const int64_t reserve = reservation();
+  int64_t current = tokenize_reserved_bytes.load(std::memory_order_relaxed);
+  do {
+    if (current > TOKENIZE_INSTANCE_BUDGET - reserve) { return nullptr; }
+  } while (!tokenize_reserved_bytes.compare_exchange_weak(current, current + reserve,
+                                                        std::memory_order_relaxed));
+  void *mem = common::ob_malloc(sizeof(TokenizeSessionState), ObMemAttr("TokenizeState"));
+  if (nullptr == mem) {
+    tokenize_reserved_bytes.fetch_sub(reserve, std::memory_order_relaxed);
+    return nullptr;
+  }
+  return new (mem) TokenizeSessionState();
+}
+
+void TokenizeSessionState::destroy(TokenizeSessionState *state)
+{
+  if (nullptr != state) {
+    state->~TokenizeSessionState();
+    common::ob_free(state);
+    tokenize_reserved_bytes.fetch_sub(reservation(), std::memory_order_relaxed);
+  }
+}
+
+TokenizeSessionState::~TokenizeSessionState()
+{
+  discard_workspace();
+  for (Entry &entry : entries_) { allocator_.free(entry.buffer_); entry.buffer_ = nullptr; }
+}
+
+bool TokenizeSessionState::try_acquire()
+{
+  bool expected = false;
+  const bool acquired = busy_.compare_exchange_strong(expected, true, std::memory_order_acquire);
+  if (acquired) { allocator_.clear_exhausted(); }
+  return acquired;
+}
+
+void TokenizeSessionState::release()
+{
+  if (words_.created()) { words_.reuse(); }
+  helper_.release_document();
+  if (allocator_.exhausted()) { discard_workspace(); }
+  busy_.store(false, std::memory_order_release);
+}
+
+void TokenizeSessionState::discard_workspace()
+{
+  words_.destroy();
+  helper_.reset();
+}
+
+const TokenizeConfig *TokenizeSessionState::find_parser(const TokenizeConfigKey &key) const
+{
+  for (const Entry &entry : entries_) {
+    if (nullptr != entry.buffer_ && entry.key_.same_parser(key)) { return &entry.config_; }
+  }
+  return nullptr;
+}
+
+const TokenizeConfig *TokenizeSessionState::find(const TokenizeConfigKey &key) const
+{
+  for (const Entry &entry : entries_) {
+    if (nullptr != entry.buffer_ && entry.key_ == key) { return &entry.config_; }
+  }
+  return nullptr;
+}
+
+void TokenizeSessionState::remember(const TokenizeConfigKey &key, const TokenizeConfig &config)
+{
+  if (!key.cacheable_ || key.parser_.length() + key.options_.length() > 8192) { return; }
+  const int64_t bytes = key.parser_.length() + key.options_.length()
+      + config.property_.dict_table_.length() + config.property_.quantifier_table_.length()
+      + config.property_.stopword_table_.length() + 1;
+  Entry &entry = entries_[next_entry_];
+  allocator_.free(entry.buffer_);
+  entry.buffer_ = nullptr;
+  char *mem = static_cast<char *>(allocator_.alloc(bytes));
+  if (nullptr != mem) {
+    entry.key_ = key;
+    entry.config_ = config;
+    char *cursor = mem;
+    for (ObString *str : {&entry.key_.parser_, &entry.key_.options_,
+                         &entry.config_.property_.dict_table_,
+                         &entry.config_.property_.quantifier_table_,
+                         &entry.config_.property_.stopword_table_}) {
+      if (!str->empty()) { MEMCPY(cursor, str->ptr(), str->length()); }
+      const int64_t length = str->length();
+      str->assign_ptr(cursor, length);
+      cursor += length;
+    }
+    entry.buffer_ = mem;
+    next_entry_ = (next_entry_ + 1) % ENTRY_COUNT;
+  }
+}
+
+int TokenizeSessionState::prepare(const TokenizeConfig &config, common::ObIAllocator &output,
+                                  int64_t text_length)
+{
+  int ret = OB_SUCCESS;
+  const int64_t buckets = MIN(MAX(text_length / 2, 2), 997);
+  if (!helper_.matches(config.parser_, config.property_)) {
+    helper_.reset();
+    ret = helper_.init(&output, config.parser_, config.property_, true, &allocator_);
+  } else { helper_.set_output_allocator(&output); }
+  if (OB_SUCC(ret)) {
+    if (words_.created() && words_.bucket_count() != common::hash::cal_next_prime(buckets)) {
+      words_.destroy();
+    }
+    if (!words_.created()) { ret = words_.create(buckets, ObMemAttr("FTWordMap")); }
   }
   return ret;
 }

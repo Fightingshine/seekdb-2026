@@ -63,6 +63,7 @@ public:
         ft_length_(0),
         parser_version_(0),
         allocator_(nullptr),
+        output_allocator_(nullptr),
         ik_param_(),
         ngram_token_size_(NGRAM_TOKEN_SIZE),
         min_ngram_size_(NGRAM_TOKEN_SIZE),
@@ -87,6 +88,7 @@ public:
     ft_length_ = 0;
     parser_version_ = 0;
     allocator_ = nullptr;
+    output_allocator_ = nullptr;
     ik_param_ = ObFTIKParam();
     ngram_token_size_ = NGRAM_TOKEN_SIZE;
     min_ngram_size_ = NGRAM_TOKEN_SIZE;
@@ -108,6 +110,8 @@ public:
   int64_t ft_length_;
   int64_t parser_version_;
   common::ObIAllocator *allocator_;
+  // Reusable iterator state can outlive the current document's output bytes.
+  common::ObIAllocator *output_allocator_;
   ObFTIKParam ik_param_;
   int64_t ngram_token_size_;
   int64_t min_ngram_size_;
@@ -119,6 +123,8 @@ class ObITokenIterator
 public:
   ObITokenIterator() = default;
   virtual ~ObITokenIterator() = default;
+  virtual int reuse_parser(const ObFTParserParam &) { return common::OB_NOT_SUPPORTED; }
+  virtual void release_document() {}
   virtual int get_next_token(
       const char *&word,
       int64_t &word_len,

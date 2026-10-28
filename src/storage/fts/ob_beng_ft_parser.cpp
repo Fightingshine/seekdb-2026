@@ -49,7 +49,7 @@ int ObBEngFTParser::get_next_token(
     }
   } else if (OB_ISNULL(token.ptr_) || OB_UNLIKELY(0 >= token.len_ || 0 >= token_freq)) {
     ret = OB_INVALID_ARGUMENT;
-  } else if (OB_ISNULL(buf = static_cast<char *>(allocator_.alloc(token.len_)))) {
+  } else if (OB_ISNULL(buf = static_cast<char *>(output_allocator_->alloc(token.len_)))) {
     ret = OB_ALLOCATE_MEMORY_FAILED;
   } else {
     MEMCPY(buf, token.ptr_, token.len_);
@@ -72,6 +72,7 @@ int ObBEngFTParser::init(ObFTParserParam *param)
   } else if (OB_UNLIKELY(UINT32_MAX < param->ft_length_)) {
     ret = OB_NOT_SUPPORTED;
   } else {
+    output_allocator_ = nullptr == param->output_allocator_ ? &allocator_ : param->output_allocator_;
     doc_.set_string(param->fulltext_, param->ft_length_);
     analysis_ctx_.cs_ = param->cs_;
     analysis_ctx_.filter_stopword_ = false;
@@ -88,6 +89,30 @@ int ObBEngFTParser::init(ObFTParserParam *param)
     reset();
   }
   return ret;
+}
+
+int ObBEngFTParser::reuse_parser(const ObFTParserParam &param)
+{
+  int ret = OB_SUCCESS;
+  if (!is_inited_ || !param.is_valid() || nullptr == param.output_allocator_) {
+    ret = OB_INVALID_ARGUMENT;
+  } else if (UINT32_MAX < param.ft_length_) {
+    ret = OB_NOT_SUPPORTED;
+  } else if (analysis_ctx_.cs_ != param.cs_) {
+    ret = OB_STATE_NOT_MATCH;
+  } else {
+    output_allocator_ = param.output_allocator_;
+    doc_.set_string(param.fulltext_, param.ft_length_);
+    ret = segment(doc_, token_stream_);
+  }
+  return ret;
+}
+
+void ObBEngFTParser::release_document()
+{
+  if (nullptr != token_stream_) { token_stream_->reuse(); }
+  doc_.reset();
+  output_allocator_ = nullptr;
 }
 
 int ObBEngFTParser::segment(

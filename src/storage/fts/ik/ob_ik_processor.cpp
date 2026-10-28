@@ -68,6 +68,25 @@ int TokenizeContext::init()
   return ret;
 }
 
+int TokenizeContext::reuse(const char *fulltext, int64_t length, bool smart)
+{
+  release_document();
+  fulltext_ = fulltext;
+  fulltext_len_ = length;
+  is_smart_ = smart;
+  return init();
+}
+
+void TokenizeContext::release_document()
+{
+  reset_resource();
+  fulltext_ = nullptr;
+  fulltext_len_ = 0;
+  cursor_ = 0;
+  next_char_len_ = 0;
+  next_char_type_ = ObFTCharUtil::CharType::USELESS;
+}
+
 int TokenizeContext::reset_resource()
 {
   handle_size_ = 0;

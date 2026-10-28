@@ -21,6 +21,7 @@
 #include "lib/charset/ob_charset.h"
 #include "common/json_type/ob_json_base.h"
 #include "common/json_type/ob_json_tree.h"
+#include "common/json_type/ob_json_bin.h"
 #include "lib/ob_errno.h"
 #include "lib/oblog/ob_log_module.h"
 #include "lib/string/ob_string.h"
@@ -31,6 +32,8 @@
 #include "data_plane/fts/ob_fts_parser_helper.h"
 #include "data_plane/fts/dict/ob_gen_dic_loader.h"
 #include "data_plane/fts/ob_fts_parser_property.h"
+#include "storage/fts/dict/ob_ft_dict_hub.h"
+#include "sql/session/ob_sql_session_info.h"
 
 #define USING_LOG_PREFIX SQL_ENG
 #include "sql/engine/expr/ob_expr_json_func_helper.h" // file not self-contained, there're logs inside.
@@ -59,17 +62,55 @@ int ObExprTokenize::eval_tokenize(const ObExpr &expr, ObEvalCtx &ctx, ObDatum &e
 
   ObIJsonBase *json_result = nullptr;
   TokenizeParam param;
+  storage::TokenizeSessionState *state = nullptr;
+  if (nullptr != ctx.exec_ctx_.get_my_session()) {
+    state = ctx.exec_ctx_.get_my_session()->get_tokenize_state();
+    if (nullptr != state && !state->try_acquire()) { state = nullptr; }
+  }
+  struct Lease {
+    storage::TokenizeSessionState *state_;
+    ~Lease() { if (nullptr != state_) { state_->release(); } }
+  } lease{state};
 
   // check param num, which is checked in ObExprOperator::calc_result_typeN.
   if (OB_UNLIKELY(expr.arg_cnt_ < 1 || expr.arg_cnt_ > 3)) {
     ret = OB_INVALID_ARGUMENT;
-  } else if (OB_FAIL(parse_param(expr, ctx, temp_allocator, param))) {
-  } else if (OB_FAIL(tokenize_fulltext(param, param.output_mode_, temp_allocator, json_result))) {
-  } else if (OB_FAIL(ObJsonExprHelper::pack_json_res(expr,
-                                                     ctx,
-                                                     temp_allocator,
-                                                     json_result,
-                                                     expr_datum))) {
+  } else if (OB_FAIL(parse_param(expr, ctx, temp_allocator, param, state))) {
+  } else {
+    // TOKENIZE is a pure function of the validated arguments and the dictionary content.
+    // A session memo can therefore replay the exact bytes the miss path produced. The key
+    // spans every argument plus the process-wide dictionary epoch; anything unusual
+    // (non-string options, oversized input, failed lease) simply skips the memo.
+    const bool memo_ok = nullptr != state && param.key_.cacheable_
+        && !param.fulltext_.empty()
+        && param.fulltext_.length() <= storage::TokenizeResultCache::MAX_TEXT_BYTES;
+    ObString memo_value;
+    if (memo_ok && state->results().find(param.key_, param.output_mode_, param.fulltext_,
+                                         storage::ObFTDictHub::global_dictionary_epoch(),
+                                         memo_value)) {
+      ret = ObJsonExprHelper::pack_json_str_res(expr, ctx, expr_datum, memo_value);
+    } else if (OB_FAIL(tokenize_fulltext(param, param.output_mode_, temp_allocator, json_result, state))) {
+    } else if (nullptr == json_result) {
+      ret = ObJsonExprHelper::pack_json_res(expr, ctx, temp_allocator, json_result, expr_datum);
+    } else {
+      // Mirror exactly the non-diff branch of pack_json_res, and keep the bytes it produces.
+      // Anything that needs JSON-diff packing falls back to the original call with no memo.
+      bool pack_diff = false;
+      if (json_result->is_bin()
+          && OB_FAIL(static_cast<ObJsonBin *>(json_result)->should_pack_diff(pack_diff))) {
+      } else if (pack_diff) {
+        ret = ObJsonExprHelper::pack_json_res(expr, ctx, temp_allocator, json_result, expr_datum);
+      } else {
+        ObString raw;
+        if (OB_FAIL(share::ObJsonWrapper::get_raw_binary(json_result, raw, &temp_allocator))) {
+        } else if (OB_FAIL(ObJsonExprHelper::pack_json_str_res(expr, ctx, expr_datum, raw))) {
+        } else if (memo_ok) {
+          // A full or unusable memo only skips retention; it never fails the statement.
+          state->results().remember(param.key_, param.output_mode_, param.fulltext_,
+                                    storage::ObFTDictHub::global_dictionary_epoch(), raw);
+        }
+      }
+    }
   }
 
   return ret;
@@ -78,46 +119,35 @@ int ObExprTokenize::eval_tokenize(const ObExpr &expr, ObEvalCtx &ctx, ObDatum &e
 int ObExprTokenize::tokenize_fulltext(const TokenizeParam &param,
                                       TokenizeParam::OUTPUT_MODE mode,
                                       ObIAllocator &allocator,
-                                      ObIJsonBase *&result)
+                                      ObIJsonBase *&result, storage::TokenizeSessionState *state)
 {
   int ret = OB_SUCCESS;
-  storage::ObFTParseHelper tokenize_helper;
+  storage::ObFTParseHelper local_helper;
   const int64_t ft_word_bkt_cnt = MIN(MAX(param.fulltext_.length() / 2, 2), 997);
   int64_t doc_len = 0;
-  storage::ObFTWordMap token_map;
-
-  ObArenaAllocator tmp_parse_alloc(ObMemAttr("Tmp buffer"));
+  storage::ObFTWordMap local_map;
+  storage::ObFTParseHelper *helper = &local_helper;
+  storage::ObFTWordMap *words = &local_map;
 
   if (TokenizeParam::OUTPUT_MODE::DEFAULT != mode && TokenizeParam::OUTPUT_MODE::ALL != mode) {
     ret = OB_INVALID_ARGUMENT;
-  } else if (OB_FAIL(tokenize_helper.init(&allocator, param.parser_name_, param.properties_))) {
-  } else if (OB_FAIL(token_map.create(ft_word_bkt_cnt, common::ObMemAttr("FTWordMap")))) {
-  } else if (
-      (0 != param.fulltext_.length())
-      && OB_FAIL(tokenize_helper.segment(
-                     param.meta_,
-                     param.fulltext_.ptr(),
-                     param.fulltext_.length(),
-                     doc_len,
-                     token_map))) {
   } else {
-    switch (param.output_mode_) {
-    case TokenizeParam::OUTPUT_MODE::DEFAULT: {
-      if (OB_FAIL(tokenize_helper.make_token_array_json(token_map, result))) {
-      } else {
-        // pass
-      }
-      break;
+    if (nullptr != state && param.fulltext_.length() <= storage::TokenizeSessionState::MAX_DOCUMENT_BYTES) {
+      ret = state->prepare(param.config_, allocator, param.fulltext_.length());
+      if (OB_SUCC(ret)) { helper = &state->helper(); words = &state->words(); }
+      else if (OB_ALLOCATE_MEMORY_FAILED == ret) { state->discard_workspace(); ret = OB_SUCCESS; }
     }
-    case TokenizeParam::OUTPUT_MODE::ALL: {
-      if (OB_FAIL(tokenize_helper.make_detail_json(token_map, doc_len, result))) {
-      } else {
-        // pass
+    if (OB_SUCC(ret) && helper == &local_helper) {
+      if (OB_FAIL(local_helper.init(&allocator, param.config_.parser_, param.config_.property_))) {
+      } else if (OB_FAIL(local_map.create(ft_word_bkt_cnt, common::ObMemAttr("FTWordMap")))) {
       }
-      break;
     }
-    default:
-      ret = OB_INVALID_ARGUMENT;
+    if (OB_SUCC(ret) && !param.fulltext_.empty()) {
+      ret = helper->segment(param.meta_, param.fulltext_.ptr(), param.fulltext_.length(), doc_len, *words);
+    }
+    if (OB_SUCC(ret)) {
+      ret = TokenizeParam::DEFAULT == mode ? helper->make_token_array_json(*words, result)
+                                          : helper->make_detail_json(*words, doc_len, result);
     }
   }
   return ret;
@@ -196,12 +226,15 @@ int ObExprTokenize::TokenizeParam::parse_json_param(const ObIJsonBase *obj)
 int ObExprTokenize::parse_param(const ObExpr &expr,
                                 ObEvalCtx &ctx,
                                 common::ObArenaAllocator &allocator,
-                                TokenizeParam &param)
+                                TokenizeParam &param, storage::TokenizeSessionState *state)
 {
   int ret = OB_SUCCESS;
 
-  ObDatum *parser_params_datum;
-  ObString raw_parser_name = ObString::make_string(OB_DEFAULT_FULLTEXT_PARSER_NAME);
+  UNUSED(allocator);
+  ObSQLSessionInfo *session = ctx.exec_ctx_.get_my_session();
+  const uint32_t warnings = nullptr == session ? 0 : session->get_warnings_buffer().get_total_warning_count();
+  param.key_.arg_count_ = expr.arg_cnt_;
+  param.key_.sql_mode_ = nullptr == session ? 0 : session->get_sql_mode();
 
   ObEvalCtx::TempAllocGuard tmp_alloc_g(ctx);
   
@@ -210,10 +243,40 @@ int ObExprTokenize::parse_param(const ObExpr &expr,
   if (OB_UNLIKELY(expr.arg_cnt_ < 1 || expr.arg_cnt_ > 3)) {
     ret = OB_INVALID_ARGUMENT;
   } else if (OB_FAIL(parse_fulltext(expr, ctx, param))) {
-  } else if (OB_FAIL(parse_parser_name(expr, ctx, param))) {
-  } else if (OB_FAIL(parse_parser_properties(expr, ctx, temp_allocator, param))) {
-  } else if (OB_FAIL(param.reform_parser_properties(param.properties_))) {
-  } else if (OB_FAIL(param.try_load_dictionary_for_ik())) {
+  } else if (FALSE_IT(param.key_.collation_ = param.meta_.get_collation_type())) {
+  } else if (OB_FAIL(parse_parser_name(expr, ctx, param, state))) {
+  } else {
+    // Preserve validation/evaluation order. Locator-backed options are never
+    // keyed by locator bytes; their normal JSON validation remains in place.
+    if (expr.arg_cnt_ == 3) {
+      ObDatum *options = nullptr;
+      if (OB_FAIL(expr.args_[2]->eval(ctx, options))) {
+      } else {
+        param.key_.options_null_ = options->is_null();
+        param.key_.options_type_ = expr.args_[2]->datum_meta_.type_;
+        param.key_.options_collation_ = expr.args_[2]->obj_meta_.get_collation_type();
+        param.key_.cacheable_ = ob_is_string_type(param.key_.options_type_)
+            && !ob_is_text_tc(param.key_.options_type_);
+        if (param.key_.cacheable_ && !options->is_null()) {
+          param.key_.options_ = options->get_string();
+          param.key_.cacheable_ = param.key_.options_.length() <= 4096;
+        }
+      }
+    }
+    if (OB_SUCC(ret)) {
+      const storage::TokenizeConfig *cached = nullptr == state ? nullptr : state->find(param.key_);
+      if (nullptr != cached) {
+        param.config_ = *cached;
+        param.output_mode_ = static_cast<TokenizeParam::OUTPUT_MODE>(cached->output_mode_);
+      } else if (OB_FAIL(parse_parser_properties(expr, ctx, temp_allocator, param))) {
+      } else if (OB_FAIL(param.reform_parser_properties(param.properties_))) {
+      } else { param.config_.output_mode_ = param.output_mode_; }
+      if (OB_SUCC(ret) && OB_FAIL(param.try_load_dictionary_for_ik())) {
+      } else if (OB_SUCC(ret) && nullptr == cached && nullptr != state
+                 && (nullptr == session || warnings == session->get_warnings_buffer().get_total_warning_count())) {
+        state->remember(param.key_, param.config_);
+      }
+    }
   }
   return ret;
 }
@@ -221,16 +284,10 @@ int ObExprTokenize::parse_param(const ObExpr &expr,
 int ObExprTokenize::construct_ft_parser_inner_name(const ObString &input_str, TokenizeParam &param)
 {
   int ret = OB_SUCCESS;
-  storage::ObFTParser parser;
-
-  char *parser_name_buf = nullptr;
-  if (OB_ISNULL(parser_name_buf
-                = static_cast<char *>(param.allocator_.alloc(storage::OB_FT_PARSER_NAME_LENGTH)))) {
-    ret = OB_ALLOCATE_MEMORY_FAILED;
-  } else if (OB_FAIL(parser.init(input_str))) {
-  } else if (OB_FAIL(parser.serialize_to_str(parser_name_buf, storage::OB_FT_PARSER_NAME_LENGTH))) {
+  if (OB_FAIL(param.config_.parser_.init(input_str))) {
+  } else if (OB_FAIL(param.config_.parser_.serialize_to_str(param.name_buffer_, sizeof(param.name_buffer_)))) {
   } else {
-    param.parser_name_ = ObString::make_string(parser_name_buf);
+    param.parser_name_ = ObString::make_string(param.name_buffer_);
   }
   return ret;
 }
@@ -313,7 +370,8 @@ int ObExprTokenize::parse_fulltext(const ObExpr &expr, ObEvalCtx &ctx, TokenizeP
   return ret;
 }
 
-int ObExprTokenize::parse_parser_name(const ObExpr &expr, ObEvalCtx &ctx, TokenizeParam &param)
+int ObExprTokenize::parse_parser_name(const ObExpr &expr, ObEvalCtx &ctx, TokenizeParam &param,
+                                      storage::TokenizeSessionState *state)
 {
   int ret = OB_SUCCESS;
   ObDatum *parser_datum = nullptr;
@@ -329,11 +387,24 @@ int ObExprTokenize::parse_parser_name(const ObExpr &expr, ObEvalCtx &ctx, Tokeni
       ObString name = parser_datum->get_string();
       raw_parser_name = name.trim();
     }
+    param.key_.parser_null_ = parser_datum->is_null();
+    param.key_.parser_type_ = expr.args_[1]->datum_meta_.type_;
+    param.key_.parser_collation_ = expr.args_[1]->obj_meta_.get_collation_type();
+    param.key_.parser_ = parser_datum->is_null() ? raw_parser_name : parser_datum->get_string();
   }
 
+  if (expr.arg_cnt_ < 2) { param.key_.parser_ = raw_parser_name; }
   if (OB_FAIL(ret)) {
     // already logged
-  } else if (OB_FAIL(construct_ft_parser_inner_name(raw_parser_name, param))) {
+  } else {
+    const storage::TokenizeConfig *known = nullptr == state ? nullptr : state->find_parser(param.key_);
+    if (nullptr == known) {
+      ret = construct_ft_parser_inner_name(raw_parser_name, param);
+    } else {
+      param.config_.parser_ = known->parser_;
+      ret = param.config_.parser_.serialize_to_str(param.name_buffer_, sizeof(param.name_buffer_));
+      param.parser_name_ = ObString::make_string(param.name_buffer_);
+    }
   }
 
   return ret;
@@ -383,7 +454,7 @@ int ObExprTokenize::TokenizeParam::reform_parser_properties(const ObString &prop
   } else if (OB_FAIL(parser_properties.rebuild_props_for_ddl(parser_name_,
                                                              ObCollationType::CS_TYPE_UTF8MB4_BIN,
                                                              true))) {
-  } else if (OB_FAIL(parser_properties.to_format_json(allocator_, properties_))) {
+  } else if (OB_FAIL(config_.property_.parse_for_parser_helper(config_.parser_, parser_properties, false))) {
   }
 
   return ret;

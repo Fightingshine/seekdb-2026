@@ -22,6 +22,7 @@
 #include "lib/string/ob_string.h"
 #include "sql/engine/expr/ob_expr_operator.h"
 #include "data_plane/fts/ob_fts_parser_property.h"
+#include "data_plane/fts/ob_tokenize_runtime.h"
 
 namespace oceanbase
 {
@@ -71,6 +72,9 @@ private:
     mutable ObArenaAllocator allocator_;
     ObString parser_name_;
     ObString properties_;
+    storage::TokenizeConfig config_;
+    storage::TokenizeConfigKey key_;
+    char name_buffer_[storage::OB_FT_PARSER_NAME_LENGTH] = {};
     ObObjMeta meta_;
     ObString fulltext_;
     enum OUTPUT_MODE
@@ -84,10 +88,11 @@ private:
   static int parse_param(const ObExpr &expr,
                          ObEvalCtx &ctx,
                          common::ObArenaAllocator &allocator,
-                         TokenizeParam &param);
+                         TokenizeParam &param, storage::TokenizeSessionState *state);
 
   static int parse_fulltext(const ObExpr &expr, ObEvalCtx &ctx, TokenizeParam &param);
-  static int parse_parser_name(const ObExpr &expr, ObEvalCtx &ctx, TokenizeParam &param);
+  static int parse_parser_name(const ObExpr &expr, ObEvalCtx &ctx, TokenizeParam &param,
+                               storage::TokenizeSessionState *state);
   static int parse_parser_properties(const ObExpr &expr,
                                      ObEvalCtx &ctx,
                                      MultimodeAlloctor &mm_alloc,
@@ -96,7 +101,7 @@ private:
   static int tokenize_fulltext(const TokenizeParam &param,
                                TokenizeParam::OUTPUT_MODE mode,
                                common::ObIAllocator &allocator,
-                               ObIJsonBase *&result);
+                               ObIJsonBase *&result, storage::TokenizeSessionState *state);
 
   static int construct_ft_parser_inner_name(const ObString &input_str, TokenizeParam &param);
 

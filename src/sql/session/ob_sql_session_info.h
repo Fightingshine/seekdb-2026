@@ -53,6 +53,7 @@ namespace sqlclient
 class ObISQLConnection;
 }
 }
+namespace storage { class TokenizeSessionState; }
 namespace observer
 {
 class ObSqlEndTransCb;
@@ -413,6 +414,8 @@ public:
   void destroy(bool skip_sys_var = false);
   void reset(bool skip_sys_var);
   void clean_status();
+  storage::TokenizeSessionState *get_tokenize_state();
+  void clear_tokenize_state();
   const common::ObWarningBuffer &get_show_warnings_buffer() const { return show_warnings_buf_; }
   const common::ObWarningBuffer &get_warnings_buffer() const { return warnings_buf_; }
   common::ObWarningBuffer &get_warnings_buffer() { return warnings_buf_; }
@@ -1028,6 +1031,7 @@ private:
   dbms_scheduler::ObDBMSSchedJobInfo *job_info_; // dbms_scheduler related.
   void *iter_cache_;
   void *tx_ctx_cache_;
+  storage::TokenizeSessionState *tokenize_state_ = nullptr;
   common::ObString audit_filter_name_;
   ObExecutingSqlStatRecord executing_sql_stat_record_;
 };

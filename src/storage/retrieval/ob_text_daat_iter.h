@@ -56,7 +56,7 @@ public:
   ObTextDaaTIter() : ObSRDaaTIterImpl(),
       bm25_param_estimator_(),
       mode_flag_(sql::ObMatchAgainstMode::NATURAL_LANGUAGE_MODE),
-      function_lookup_mode_(false), id_merge_enabled_(false),
+      function_lookup_mode_(false), id_merge_enabled_(false), id_is_uint64_(false),
       id_cmp_(nullptr), id_cursors_() {}
   virtual ~ObTextDaaTIter() { reset(); }
   virtual int get_next_rows(const int64_t capacity, int64_t &count) override;
@@ -78,11 +78,20 @@ protected:
     bool ended_;
   };
   int merge_docids(const int64_t capacity, int64_t &count);
+  int refill_id_cursor(const int64_t index);
+  int merge_single_docids(const int64_t index, const int64_t capacity, int64_t &count);
+  template <bool UINT64_ID>
+  int compare_docids(const ObDatum &left, const ObDatum &right, int &cmp) const;
+  template <bool UINT64_ID>
+  int merge_two_docids(const int64_t capacity, int64_t &count);
+  template <bool UINT64_ID>
+  int merge_multiple_docids(const int64_t capacity, int64_t &count);
   void reuse_id_cursors();
   ObBM25ParamEstimator bm25_param_estimator_;
   sql::ObMatchAgainstMode mode_flag_;
   bool function_lookup_mode_;
   bool id_merge_enabled_;
+  bool id_is_uint64_;
   common::ObDatumCmpFuncType id_cmp_;
   IdCursor id_cursors_[MAX_ID_MERGE_DIMS];
 private:

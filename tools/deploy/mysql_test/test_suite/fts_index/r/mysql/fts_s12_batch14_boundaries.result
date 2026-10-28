@@ -1,0 +1,153 @@
+result_format: 4
+SET NAMES utf8mb4;
+DROP DATABASE IF EXISTS fts_s12_batch14_boundaries;
+CREATE DATABASE fts_s12_batch14_boundaries;
+USE fts_s12_batch14_boundaries;
+CREATE TABLE digits(n INT PRIMARY KEY);
+INSERT INTO digits VALUES (0),(1),(2),(3),(4),(5),(6),(7),(8),(9);
+CREATE TABLE docs(id BIGINT PRIMARY KEY,title VARCHAR(64) COLLATE utf8mb4_general_ci,body LONGTEXT COLLATE utf8mb4_general_ci);
+INSERT INTO docs
+SELECT n,
+ CASE WHEN n IN (62,63,64,65,126,127,128,129,190,191,192,193,254,255,256) THEN NULL
+      WHEN MOD(n,8)=2 THEN NULL
+      WHEN MOD(n,8)=1 THEN 'guardbeta'
+      ELSE 'guardalpha' END,
+ CASE WHEN n IN (63,64,127,128,191,192,255,256) THEN 'the and of'
+      WHEN n IN (62,65,126,129,190,193,254) THEN ''
+      WHEN MOD(n,8)=0 THEN REPEAT('guardalpha guardbeta ',1024)
+      WHEN MOD(n,8)=1 THEN 'guardbeta guardgamma'
+      WHEN MOD(n,8)=2 THEN NULL
+      ELSE CONCAT('guardalpha guarddelta ',REPEAT('guardgamma ',MOD(n,5)+1)) END
+FROM (SELECT a.n+10*b.n+100*c.n AS n FROM digits a,digits b,digits c) s WHERE n<257;
+INSERT INTO docs VALUES (300,'manytokens','boundaryword0000 boundaryword0001 boundaryword0002 boundaryword0003 boundaryword0004 boundaryword0005 boundaryword0006 boundaryword0007 boundaryword0008 boundaryword0009 boundaryword0010 boundaryword0011 boundaryword0012 boundaryword0013 boundaryword0014 boundaryword0015 boundaryword0016 boundaryword0017 boundaryword0018 boundaryword0019 boundaryword0020 boundaryword0021 boundaryword0022 boundaryword0023 boundaryword0024 boundaryword0025 boundaryword0026 boundaryword0027 boundaryword0028 boundaryword0029 boundaryword0030 boundaryword0031 boundaryword0032 boundaryword0033 boundaryword0034 boundaryword0035 boundaryword0036 boundaryword0037 boundaryword0038 boundaryword0039 boundaryword0040 boundaryword0041 boundaryword0042 boundaryword0043 boundaryword0044 boundaryword0045 boundaryword0046 boundaryword0047 boundaryword0048 boundaryword0049 boundaryword0050 boundaryword0051 boundaryword0052 boundaryword0053 boundaryword0054 boundaryword0055 boundaryword0056 boundaryword0057 boundaryword0058 boundaryword0059 boundaryword0060 boundaryword0061 boundaryword0062 boundaryword0063 boundaryword0064 boundaryword0065 boundaryword0066 boundaryword0067 boundaryword0068 boundaryword0069 boundaryword0070 boundaryword0071 boundaryword0072 boundaryword0073 boundaryword0074 boundaryword0075 boundaryword0076 boundaryword0077 boundaryword0078 boundaryword0079 boundaryword0080 boundaryword0081 boundaryword0082 boundaryword0083 boundaryword0084 boundaryword0085 boundaryword0086 boundaryword0087 boundaryword0088 boundaryword0089 boundaryword0090 boundaryword0091 boundaryword0092 boundaryword0093 boundaryword0094 boundaryword0095 boundaryword0096 boundaryword0097 boundaryword0098 boundaryword0099 boundaryword0100 boundaryword0101 boundaryword0102 boundaryword0103 boundaryword0104 boundaryword0105 boundaryword0106 boundaryword0107 boundaryword0108 boundaryword0109 boundaryword0110 boundaryword0111 boundaryword0112 boundaryword0113 boundaryword0114 boundaryword0115 boundaryword0116 boundaryword0117 boundaryword0118 boundaryword0119 boundaryword0120 boundaryword0121 boundaryword0122 boundaryword0123 boundaryword0124 boundaryword0125 boundaryword0126 boundaryword0127 boundaryword0128 boundaryword0129 boundaryword0130 boundaryword0131 boundaryword0132 boundaryword0133 boundaryword0134 boundaryword0135 boundaryword0136 boundaryword0137 boundaryword0138 boundaryword0139 boundaryword0140 boundaryword0141 boundaryword0142 boundaryword0143 boundaryword0144 boundaryword0145 boundaryword0146 boundaryword0147 boundaryword0148 boundaryword0149 boundaryword0150 boundaryword0151 boundaryword0152 boundaryword0153 boundaryword0154 boundaryword0155 boundaryword0156 boundaryword0157 boundaryword0158 boundaryword0159'),(301,'aftermany','guardgamma');
+CREATE TABLE docs_beng LIKE docs;
+INSERT INTO docs_beng SELECT * FROM docs;
+ALTER TABLE fts_s12_batch14_boundaries.docs ADD FULLTEXT INDEX ft(title,body) WITH PARSER ik;
+ALTER TABLE fts_s12_batch14_boundaries.docs_beng ADD FULLTEXT INDEX ft(title,body) WITH PARSER beng;
+SELECT COUNT(*),SUM(id) FROM fts_s12_batch14_boundaries.docs;
++----------+---------+
+| COUNT(*) | SUM(id) |
++----------+---------+
+|      259 |   33497 |
++----------+---------+
+SELECT COUNT(*),SUM(id) FROM fts_s12_batch14_boundaries.docs WHERE MATCH(title,body) AGAINST('guardalpha');
++----------+---------+
+| COUNT(*) | SUM(id) |
++----------+---------+
+|      181 |   22956 |
++----------+---------+
+SELECT COUNT(*),SUM(id) FROM fts_s12_batch14_boundaries.docs WHERE MATCH(title,body) AGAINST('guardbeta');
++----------+---------+
+| COUNT(*) | SUM(id) |
++----------+---------+
+|       58 |    7197 |
++----------+---------+
+SELECT COUNT(*),SUM(id) FROM fts_s12_batch14_boundaries.docs WHERE MATCH(title,body) AGAINST('guardgamma');
++----------+---------+
+| COUNT(*) | SUM(id) |
++----------+---------+
+|      182 |   23286 |
++----------+---------+
+SELECT COUNT(*),SUM(id) FROM fts_s12_batch14_boundaries.docs WHERE MATCH(title,body) AGAINST('guardalpha guardbeta guardgamma guarddelta');
++----------+---------+
+| COUNT(*) | SUM(id) |
++----------+---------+
+|      211 |   26870 |
++----------+---------+
+SELECT id FROM fts_s12_batch14_boundaries.docs WHERE MATCH(title,body) AGAINST('boundaryword0000 boundaryword0159') ORDER BY id;
++-----+
+| id  |
++-----+
+| 300 |
++-----+
+SELECT id,MATCH(title,body) AGAINST('guardalpha guardgamma') AS score FROM fts_s12_batch14_boundaries.docs WHERE id IN (0,1,7,8,9,61,62,63,64,65,66,127,128,129,192,193,248,249,255,256,300,301) ORDER BY id;
++-----+---------------------+
+| id  | score               |
++-----+---------------------+
+|   0 |   0.545645351304997 |
+|   1 | 0.41935508219035056 |
+|   7 |  0.9700382495400925 |
+|   8 |   0.545645351304997 |
+|   9 | 0.41935508219035056 |
+|  61 |  0.9485909005218098 |
+|  62 |                   0 |
+|  63 |                   0 |
+|  64 |                   0 |
+|  65 |                   0 |
+|  66 |                   0 |
+| 127 |                   0 |
+| 128 |                   0 |
+| 129 |                   0 |
+| 192 |                   0 |
+| 193 |                   0 |
+| 248 |   0.545645351304997 |
+| 249 | 0.41935508219035056 |
+| 255 |                   0 |
+| 256 |                   0 |
+| 300 |                   0 |
+| 301 | 0.42058839857076535 |
++-----+---------------------+
+SELECT COUNT(*),SUM(id) FROM fts_s12_batch14_boundaries.docs_beng;
++----------+---------+
+| COUNT(*) | SUM(id) |
++----------+---------+
+|      259 |   33497 |
++----------+---------+
+SELECT COUNT(*),SUM(id) FROM fts_s12_batch14_boundaries.docs_beng WHERE MATCH(title,body) AGAINST('guardalpha');
++----------+---------+
+| COUNT(*) | SUM(id) |
++----------+---------+
+|      181 |   22956 |
++----------+---------+
+SELECT COUNT(*),SUM(id) FROM fts_s12_batch14_boundaries.docs_beng WHERE MATCH(title,body) AGAINST('guardbeta');
++----------+---------+
+| COUNT(*) | SUM(id) |
++----------+---------+
+|       58 |    7197 |
++----------+---------+
+SELECT COUNT(*),SUM(id) FROM fts_s12_batch14_boundaries.docs_beng WHERE MATCH(title,body) AGAINST('guardgamma');
++----------+---------+
+| COUNT(*) | SUM(id) |
++----------+---------+
+|      182 |   23286 |
++----------+---------+
+SELECT COUNT(*),SUM(id) FROM fts_s12_batch14_boundaries.docs_beng WHERE MATCH(title,body) AGAINST('guardalpha guardbeta guardgamma guarddelta');
++----------+---------+
+| COUNT(*) | SUM(id) |
++----------+---------+
+|      211 |   26870 |
++----------+---------+
+SELECT id FROM fts_s12_batch14_boundaries.docs_beng WHERE MATCH(title,body) AGAINST('boundaryword0000 boundaryword0159') ORDER BY id;
++-----+
+| id  |
++-----+
+| 300 |
++-----+
+SELECT id,MATCH(title,body) AGAINST('guardalpha guardgamma') AS score FROM fts_s12_batch14_boundaries.docs_beng WHERE id IN (0,1,7,8,9,61,62,63,64,65,66,127,128,129,192,193,248,249,255,256,300,301) ORDER BY id;
++-----+--------------------+
+| id  | score              |
++-----+--------------------+
+|   0 | 0.5456442523907662 |
+|   1 | 0.4193541080764803 |
+|   7 | 0.9700360971676958 |
+|   8 | 0.5456442523907662 |
+|   9 | 0.4193541080764803 |
+|  61 | 0.9485888237315853 |
+|  62 |                  0 |
+|  63 |                  0 |
+|  64 |                  0 |
+|  65 |                  0 |
+|  66 |                  0 |
+| 127 |                  0 |
+| 128 |                  0 |
+| 129 |                  0 |
+| 192 |                  0 |
+| 193 |                  0 |
+| 248 | 0.5456442523907662 |
+| 249 | 0.4193541080764803 |
+| 255 |                  0 |
+| 256 |                  0 |
+| 300 |                  0 |
+| 301 | 0.4205877453355949 |
++-----+--------------------+
+DROP DATABASE fts_s12_batch14_boundaries;

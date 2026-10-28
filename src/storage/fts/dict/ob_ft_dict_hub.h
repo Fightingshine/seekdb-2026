@@ -19,12 +19,46 @@
 
 #include "lib/charset/ob_charset.h"
 #include "lib/lock/ob_bucket_lock.h"
+#include <mutex>
+#include "lib/allocator/page_arena.h"
+#include "storage/fts/dict/ob_ft_cache_container.h"
 #include "storage/fts/dict/ob_ft_dict_def.h"
 
 namespace oceanbase
 {
 namespace storage
 {
+class ObIFTDict;
+class ObFTDictHub;
+
+// One immutable view pins the complete built-in dictionary set. Lookup cursors
+// belong to parsers, not to this shared object.
+class DictionarySnapshot final
+{
+public:
+  explicit DictionarySnapshot(int64_t epoch);
+  ~DictionarySnapshot();
+  int init(ObFTDictHub &hub);
+  void retain() { ATOMIC_AAF(&references_, 1); }
+  void release();
+  int64_t epoch() const { return epoch_; }
+  ObIFTDict *main() const { return main_; }
+  ObIFTDict *quantifier() const { return quantifier_; }
+  ObIFTDict *stop() const { return stop_; }
+private:
+  int build(ObFTDictHub &hub, ObFTDictDesc desc,
+            ObFTCacheRangeContainer &cache, ObIFTDict *&dict);
+  int64_t references_;
+  const int64_t epoch_;
+  common::ObArenaAllocator allocator_;
+  ObFTCacheRangeContainer main_cache_;
+  ObFTCacheRangeContainer quantifier_cache_;
+  ObFTCacheRangeContainer stop_cache_;
+  ObIFTDict *main_;
+  ObIFTDict *quantifier_;
+  ObIFTDict *stop_;
+  DISALLOW_COPY_AND_ASSIGN(DictionarySnapshot);
+};
 // typedef uint64_t ObFTTableID;
 // typedef ObFTTableID ObFTDictTableID;
 
@@ -96,7 +130,7 @@ class ObFTCacheRangeContainer;
 class ObFTDictHub
 {
 public:
-  ObFTDictHub() : is_inited_(false), dict_map_(), rw_dict_lock_() {}
+  ObFTDictHub() : is_inited_(false), dict_map_(), rw_dict_lock_(), snapshot_(nullptr), epoch_(0) {}
   ~ObFTDictHub() {}
 
   int init();
@@ -106,6 +140,14 @@ public:
   int build_cache(const ObFTDictDesc &desc, ObFTCacheRangeContainer &container);
 
   int load_cache(const ObFTDictDesc &desc, ObFTCacheRangeContainer &container);
+  int acquire_snapshot(DictionarySnapshot *&snapshot);
+  // Semantic replacement/reset invalidates existing reusable parsers. Cache
+  // eviction followed by reloading identical embedded bytes does not.
+  void invalidate_snapshot();
+  int64_t dictionary_epoch() const { return ATOMIC_LOAD(&epoch_); }
+  // Monotonic across every hub in the process; bumps on each semantic dictionary
+  // replacement. Used as a cache key so a rebuild elsewhere always misses.
+  static int64_t global_dictionary_epoch();
 
 private:
   int get_dict_info(const ObFTDictInfoKey &key, ObFTDictInfo &info);
@@ -118,6 +160,9 @@ private:
   // holds info of dict
   hash::ObHashMap<ObFTDictInfoKey, ObFTDictInfo> dict_map_;
   ObBucketLock rw_dict_lock_;
+  std::mutex snapshot_lock_;
+  DictionarySnapshot *snapshot_;
+  int64_t epoch_;
 };
 
 } //  namespace storage

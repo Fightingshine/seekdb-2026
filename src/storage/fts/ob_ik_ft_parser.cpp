@@ -67,6 +67,28 @@ int ObIKFTParser::init(const ObFTParserParam &param)
   return ret;
 }
 
+int ObIKFTParser::reuse_parser(const ObFTParserParam &param)
+{
+  int ret = OB_SUCCESS;
+  if (!is_inited_ || nullptr == ctx_ || !param.is_valid()) {
+    ret = OB_INVALID_ARGUMENT;
+  } else if (coll_type_ != ObCharset::collation_type(param.cs_->name)
+             || (nullptr != snapshot_ && snapshot_->epoch() != hub_->dictionary_epoch())) {
+    ret = OB_STATE_NOT_MATCH;
+  } else {
+    for (ObIIKProcessor *processor : segmenters_) { processor->reuse(); }
+    ret = ctx_->reuse(param.fulltext_, param.ft_length_,
+                     param.ik_param_.mode_ == ObFTIKParam::Mode::SMART);
+  }
+  return ret;
+}
+
+void ObIKFTParser::release_document()
+{
+  for (ObIIKProcessor *processor : segmenters_) { processor->reuse(); }
+  if (nullptr != ctx_) { ctx_->release_document(); }
+}
+
 int ObIKFTParser::get_next_token(const char *&word,
                                  int64_t &word_len,
                                  int64_t &char_cnt,
@@ -231,6 +253,22 @@ int ObIKFTParserDesc::get_add_word_flag(ObAddWordFlag &flag) const
 int ObIKFTParser::init_dict(const ObFTParserParam &param)
 {
   int ret = OB_SUCCESS;
+  if (nullptr == hub_) {
+    ret = OB_ERR_UNEXPECTED;
+  } else if (OB_SUCCESS == hub_->acquire_snapshot(snapshot_)) {
+    dict_main_ = snapshot_->main();
+    dict_quan_ = snapshot_->quantifier();
+    dict_stop_ = snapshot_->stop();
+  } else {
+    // Snapshot allocation is optional; retain the existing per-call path.
+    ret = init_private_dict(param);
+  }
+  return ret;
+}
+
+int ObIKFTParser::init_private_dict(const ObFTParserParam &param)
+{
+  int ret = OB_SUCCESS;
   ObIFTDict *tmp_dict = nullptr;
 
   if (OB_ISNULL(hub_)) {
@@ -352,6 +390,7 @@ void ObIKFTParser::reset()
   if (!OB_ISNULL(ctx_)) {
     ctx_->~TokenizeContext();
     allocator_.free(ctx_);
+    ctx_ = nullptr;
   }
 
   for (ObIIKProcessor *segmenter : segmenters_) {
@@ -366,18 +405,17 @@ void ObIKFTParser::reset()
   cache_quan_.reset();
   cache_stop_.reset();
 
-  if (!OB_ISNULL(dict_main_)) {
-    dict_main_->~ObIFTDict();
-    allocator_.free(dict_main_);
+  if (nullptr != snapshot_) {
+    snapshot_->release();
+    snapshot_ = nullptr;
+  } else {
+    if (nullptr != dict_main_) { dict_main_->~ObIFTDict(); allocator_.free(dict_main_); }
+    if (nullptr != dict_quan_) { dict_quan_->~ObIFTDict(); allocator_.free(dict_quan_); }
+    if (nullptr != dict_stop_) { dict_stop_->~ObIFTDict(); allocator_.free(dict_stop_); }
   }
-  if (!OB_ISNULL(dict_quan_)) {
-    dict_quan_->~ObIFTDict();
-    allocator_.free(dict_quan_);
-  }
-  if (!OB_ISNULL(dict_stop_)) {
-    dict_stop_->~ObIFTDict();
-    allocator_.free(dict_stop_);
-  }
+  dict_main_ = nullptr;
+  dict_quan_ = nullptr;
+  dict_stop_ = nullptr;
 
   is_inited_ = false;
 }

@@ -35,6 +35,7 @@ public:
 public:
   explicit ObBEngFTParser(common::ObIAllocator &allocator)
     : allocator_(allocator),
+      output_allocator_(&allocator),
       analysis_ctx_(),
       english_analyzer_(),
       doc_(),
@@ -45,6 +46,8 @@ public:
 
   int init(ObFTParserParam *param);
   void reset();
+  int reuse_parser(const ObFTParserParam &param) override;
+  void release_document() override;
   virtual int get_next_token(
       const char *&word,
       int64_t &word_len,
@@ -58,6 +61,7 @@ private:
       share::ObITokenStream *&token_stream);
 private:
   common::ObIAllocator &allocator_;
+  common::ObIAllocator *output_allocator_;
   share::ObTextAnalysisCtx analysis_ctx_;
   share::ObEnglishTextAnalyzer english_analyzer_;
   common::ObDatum doc_;

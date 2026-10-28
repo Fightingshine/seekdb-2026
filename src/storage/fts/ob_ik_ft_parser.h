@@ -30,6 +30,7 @@ namespace oceanbase
 namespace storage
 {
 class ObFTDictHub;
+class DictionarySnapshot;
 
 class ObIKFTParser final : public ObITokenIterator
 {
@@ -40,6 +41,7 @@ public:
         coll_type_(ObCollationType::CS_TYPE_INVALID),
         ctx_(nullptr),
         hub_(hub),
+        snapshot_(nullptr),
         segmenters_(allocator_),
         cache_main_(allocator),
         cache_quan_(allocator),
@@ -53,6 +55,8 @@ public:
   virtual ~ObIKFTParser() { reset(); }
 
   int init(const ObFTParserParam &param);
+  int reuse_parser(const ObFTParserParam &param) override;
+  void release_document() override;
 
   int get_next_token(const char *&word,
                      int64_t &word_len,
@@ -73,6 +77,7 @@ private:
 
 private:
   int init_dict(const ObFTParserParam &param);
+  int init_private_dict(const ObFTParserParam &param);
 
   int init_single_dict(ObFTDictDesc desc, ObFTCacheRangeContainer &container);
 
@@ -96,6 +101,7 @@ private:
   ObCollationType coll_type_;
   TokenizeContext *ctx_;
   ObFTDictHub *hub_;
+  DictionarySnapshot *snapshot_;
   ObList<ObIIKProcessor *, ObIAllocator> segmenters_;
 
   // For now there's no change of dict in one query, so we can pin dict this level.
