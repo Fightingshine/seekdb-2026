@@ -9,42 +9,123 @@
 #include <cuda_runtime.h>
 #endif
 #include <stdio.h>
+#include <stdint.h>
 #include <stdlib.h>
+#include <string.h>
+
+/* Larger requests still run, but must not pin large scratch buffers while idle. */
+#ifndef SEEKDB_CUVS_MAX_CACHED_SCRATCH_BYTES
+#define SEEKDB_CUVS_MAX_CACHED_SCRATCH_BYTES (8UL * 1024 * 1024)
+#endif
 
 typedef struct {
   cuvsResources_t        res;
   cuvsCagraIndexParams_t ip;
   cuvsCagraIndex_t       idx;
+  cuvsCagraSearchParams_t sp;
+  size_t default_itopk_size;
+  void* workspace;
+  size_t workspace_bytes;
+  int cleanup_pending;
   long n, dim;
 } sk_cuvs_index;
 
+static const char* last_error(void)
+{
+  const char* error = cuvsGetLastErrorText();
+  return error ? error : "no cuVS error text";
+}
+
+/* Reject overflow before computing allocation sizes or tensor offsets. */
+static int tensor_bytes(long rows, long columns, size_t element_bytes, size_t* bytes)
+{
+  if (rows <= 0 || columns <= 0 || (size_t)rows > SIZE_MAX / (size_t)columns) return 1;
+  const size_t elements = (size_t)rows * (size_t)columns;
+  if (elements > SIZE_MAX / element_bytes) return 1;
+  *bytes = elements * element_bytes;
+  return 0;
+}
+
+static int align_scratch_bytes(size_t bytes, size_t* aligned)
+{
+  /* Preserve allocation-style alignment for each region of the shared buffer. */
+  const size_t alignment = 256;
+  if (bytes > SIZE_MAX - (alignment - 1)) return 1;
+  *aligned = (bytes + alignment - 1) & ~(alignment - 1);
+  return 0;
+}
+
+static int search_layout(long nq, long dim, long topk, size_t* query_bytes,
+                          size_t* id_bytes, size_t* distance_bytes,
+                          size_t* query_span, size_t* id_span, size_t* total)
+{
+  if (tensor_bytes(nq, dim, sizeof(float), query_bytes)
+      || tensor_bytes(nq, topk, sizeof(unsigned), id_bytes)
+      || tensor_bytes(nq, topk, sizeof(float), distance_bytes)
+      || align_scratch_bytes(*query_bytes, query_span)
+      || align_scratch_bytes(*id_bytes, id_span)
+      || *query_span > SIZE_MAX - *id_span
+      || *query_span + *id_span > SIZE_MAX - *distance_bytes) return 1;
+  *total = *query_span + *id_span + *distance_bytes;
+  return 0;
+}
+
+static int release_workspace(sk_cuvs_index* h)
+{
+  if (h->workspace
+      && cuvsRMMFree(h->res, h->workspace, h->workspace_bytes) != CUVS_SUCCESS) return 1;
+  h->workspace = NULL;
+  h->workspace_bytes = 0;
+  return 0;
+}
+
+static void release_search_resources(sk_cuvs_index* h)
+{
+  h->cleanup_pending = release_workspace(h);
+  if (h->sp) cuvsCagraSearchParamsDestroy(h->sp);
+  h->sp = 0;
+}
+
 void* seekdb_cuvs_build(const float* base, long n, long dim)
 {
+  size_t bytes;
+  if (!base || tensor_bytes(n, dim, sizeof(float), &bytes)) return NULL;
   sk_cuvs_index* h = (sk_cuvs_index*)calloc(1, sizeof(*h));
   if (!h) return NULL;
-  if (cuvsResourcesCreate(&h->res) != CUVS_SUCCESS) { free(h); return NULL; }
-
-  DLManagedTensor dset; long ds[2] = {n, dim};
+  const char* stage = "resource create";
+  char error[512];
+  DLManagedTensor dset; int64_t ds[2] = {n, dim};
+  memset(&dset, 0, sizeof(dset));
   dset.dl_tensor.data = (void*)base;
   dset.dl_tensor.device.device_type = kDLCPU; dset.dl_tensor.device.device_id = 0;
   dset.dl_tensor.ndim = 2;
   dset.dl_tensor.dtype.code = kDLFloat; dset.dl_tensor.dtype.bits = 32; dset.dl_tensor.dtype.lanes = 1;
   dset.dl_tensor.shape = ds; dset.dl_tensor.strides = 0; dset.dl_tensor.byte_offset = 0;
 
-  if (cuvsCagraIndexParamsCreate(&h->ip) != CUVS_SUCCESS) goto fail_res;
+  if (cuvsResourcesCreate(&h->res) != CUVS_SUCCESS) goto fail;
+  stage = "index params create";
+  if (cuvsCagraIndexParamsCreate(&h->ip) != CUVS_SUCCESS) goto fail;
+  /* Preserve V5's recall-qualified construction settings. */
   h->ip->build_algo = NN_DESCENT;
   h->ip->graph_degree = 128;
   h->ip->intermediate_graph_degree = 256;
   h->ip->nn_descent_niter = 100;
-  if (cuvsCagraIndexCreate(&h->idx)      != CUVS_SUCCESS) goto fail_ip;
-  if (cuvsCagraBuild(h->res, h->ip, &dset, h->idx) != CUVS_SUCCESS) goto fail_idx;
+  stage = "index create";
+  if (cuvsCagraIndexCreate(&h->idx) != CUVS_SUCCESS) goto fail;
+  stage = "CAGRA build";
+  if (cuvsCagraBuild(h->res, h->ip, &dset, h->idx) != CUVS_SUCCESS) goto fail;
   h->n = n; h->dim = dim;
   return h;
 
-fail_idx: cuvsCagraIndexDestroy(h->idx);
-fail_ip:  cuvsCagraIndexParamsDestroy(h->ip);
-fail_res: cuvsResourcesDestroy(h->res); free(h);
-  fprintf(stderr, "[seekdb_cuvs] build failed: %s\n", cuvsGetLastErrorText());
+fail:
+  /* Cleanup APIs may overwrite the thread-local cuVS error. Capture it first.
+   * A failed create may already have published a handle; clean those up too. */
+  snprintf(error, sizeof(error), "%s", last_error());
+  if (h->idx) cuvsCagraIndexDestroy(h->idx);
+  if (h->ip) cuvsCagraIndexParamsDestroy(h->ip);
+  if (h->res) cuvsResourcesDestroy(h->res);
+  free(h);
+  fprintf(stderr, "[seekdb_cuvs] %s failed: %s\n", stage, error);
   return NULL;
 }
 
@@ -52,38 +133,66 @@ int seekdb_cuvs_search(void* handle, const float* query, long nq, long topk,
                        unsigned int* out_ids, float* out_dist)
 {
   sk_cuvs_index* h = (sk_cuvs_index*)handle;
-  if (!h) return 1;
+  size_t query_bytes, id_bytes, distance_bytes, query_span, id_span, workspace_bytes;
+  if (!h || !query || !out_ids || topk > h->n
+      || search_layout(nq, h->dim, topk, &query_bytes, &id_bytes, &distance_bytes,
+                       &query_span, &id_span, &workspace_bytes)) return 1;
   int rc = 0;
-  float* qd = 0; unsigned* nd = 0; float* dd = 0; cuvsCagraSearchParams_t sp = 0;
-  if (cuvsRMMAlloc(h->res, (void**)&qd, sizeof(float)*nq*h->dim)  != CUVS_SUCCESS) { rc=10; goto done; }
-  if (cuvsRMMAlloc(h->res, (void**)&nd, sizeof(unsigned)*nq*topk) != CUVS_SUCCESS) { rc=11; goto done; }
-  if (cuvsRMMAlloc(h->res, (void**)&dd, sizeof(float)*nq*topk)    != CUVS_SUCCESS) { rc=12; goto done; }
-  if (cudaMemcpy(qd, query, sizeof(float)*nq*h->dim, cudaMemcpyDefault) != cudaSuccess) { rc=13; goto done; }
+  cudaError_t copy_status = cudaSuccess;
+  char error[512];
+  float* qd = NULL; unsigned* nd = NULL; float* dd = NULL;
+  if (h->cleanup_pending) {
+    release_search_resources(h);
+    if (h->cleanup_pending) { rc=18; goto done; }
+  }
+  if (!h->sp) {
+    if (cuvsCagraSearchParamsCreate(&h->sp) != CUVS_SUCCESS) { rc=14; goto done; }
+    h->default_itopk_size = h->sp->itopk_size;
+  }
   {
-    DLManagedTensor qt, nt, dt; long qs[2]={nq,h->dim}, nsh[2]={nq,topk}, dsh[2]={nq,topk};
+    /* Match a fresh V5 parameter object for this top-k, even after a larger
+     * request. Retaining the previous itopk would change baseline semantics. */
+    size_t required_itopk = (size_t)topk * 4;
+    if (required_itopk < 512) required_itopk = 512;
+    h->sp->itopk_size = h->default_itopk_size > required_itopk
+                        ? h->default_itopk_size : required_itopk;
+    h->sp->search_width = 4;
+  }
+  if (workspace_bytes > h->workspace_bytes) {
+    /* Scratch data is dead after the synchronous result copies. Release before
+     * growing so peak scratch memory is bounded by the largest request, rather
+     * than the sum of the old and new buffers. An allocation failure is retryable. */
+    if (release_workspace(h)) { rc=18; goto done; }
+    const cuvsError_t status = cuvsRMMAlloc(h->res, &h->workspace, workspace_bytes);
+    /* Record the size even if a failed API published a partial allocation. */
+    if (h->workspace) h->workspace_bytes = workspace_bytes;
+    if (status != CUVS_SUCCESS || !h->workspace) { rc=10; goto done; }
+  }
+  qd = (float*)h->workspace;
+  nd = (unsigned*)((char*)h->workspace + query_span);
+  dd = (float*)((char*)h->workspace + query_span + id_span);
+  if ((copy_status = cudaMemcpy(qd, query, query_bytes, cudaMemcpyDefault)) != cudaSuccess) { rc=13; goto done; }
+  {
+    DLManagedTensor qt, nt, dt; int64_t qs[2]={nq,h->dim}, nsh[2]={nq,topk}, dsh[2]={nq,topk};
+    memset(&qt, 0, sizeof(qt));
     qt.dl_tensor.data=qd; qt.dl_tensor.device.device_type=kDLCUDA; qt.dl_tensor.device.device_id=0;
     qt.dl_tensor.ndim=2; qt.dl_tensor.dtype.code=kDLFloat; qt.dl_tensor.dtype.bits=32; qt.dl_tensor.dtype.lanes=1;
     qt.dl_tensor.shape=qs; qt.dl_tensor.strides=0; qt.dl_tensor.byte_offset=0;
     nt=qt; nt.dl_tensor.data=nd; nt.dl_tensor.dtype.code=kDLUInt; nt.dl_tensor.shape=nsh;
     dt=qt; dt.dl_tensor.data=dd; dt.dl_tensor.dtype.code=kDLFloat; dt.dl_tensor.shape=dsh;
-    if (cuvsCagraSearchParamsCreate(&sp) != CUVS_SUCCESS) { rc=14; goto done; }
-    {
-      size_t required_itopk = (size_t)topk * 4;
-      if (required_itopk < 512) required_itopk = 512;
-      if (sp->itopk_size < required_itopk) sp->itopk_size = required_itopk;
-      sp->search_width = 4;
-    }
     cuvsFilter f; f.type=NO_FILTER; f.addr=(uintptr_t)0;
-    if (cuvsCagraSearch(h->res, sp, h->idx, &qt, &nt, &dt, f) != CUVS_SUCCESS) { rc=15; goto done; }
-    if (cudaMemcpy(out_ids, nd, sizeof(unsigned)*nq*topk, cudaMemcpyDefault) != cudaSuccess) { rc=16; goto done; }
-    if (out_dist) cudaMemcpy(out_dist, dd, sizeof(float)*nq*topk, cudaMemcpyDefault);
+    if (cuvsCagraSearch(h->res, h->sp, h->idx, &qt, &nt, &dt, f) != CUVS_SUCCESS) { rc=15; goto done; }
+    if ((copy_status = cudaMemcpy(out_ids, nd, id_bytes, cudaMemcpyDefault)) != cudaSuccess) { rc=16; goto done; }
+    if (out_dist && (copy_status = cudaMemcpy(out_dist, dd, distance_bytes, cudaMemcpyDefault)) != cudaSuccess) { rc=17; goto done; }
   }
+  if (h->workspace_bytes > SEEKDB_CUVS_MAX_CACHED_SCRATCH_BYTES && release_workspace(h)) rc=18;
 done:
-  if (sp) cuvsCagraSearchParamsDestroy(sp);
-  if (dd) cuvsRMMFree(h->res, dd, sizeof(float)*nq*topk);
-  if (nd) cuvsRMMFree(h->res, nd, sizeof(unsigned)*nq*topk);
-  if (qd) cuvsRMMFree(h->res, qd, sizeof(float)*nq*h->dim);
-  if (rc) fprintf(stderr, "[seekdb_cuvs] search rc=%d: %s\n", rc, cuvsGetLastErrorText());
+  if (rc) {
+    snprintf(error, sizeof(error), "%s", last_error());
+    release_search_resources(h);
+    fprintf(stderr, "[seekdb_cuvs] search rc=%d copy_status=%d cleanup_pending=%d: %s\n",
+            rc, (int)copy_status, h->cleanup_pending, error);
+  }
   return rc;
 }
 
@@ -91,6 +200,8 @@ void seekdb_cuvs_free(void* handle)
 {
   sk_cuvs_index* h = (sk_cuvs_index*)handle;
   if (!h) return;
+  release_search_resources(h);
+  if (h->cleanup_pending) fprintf(stderr, "[seekdb_cuvs] final scratch release failed: %s\n", last_error());
   cuvsCagraIndexDestroy(h->idx);
   cuvsCagraIndexParamsDestroy(h->ip);
   cuvsResourcesDestroy(h->res);
@@ -99,10 +210,11 @@ void seekdb_cuvs_free(void* handle)
 
 int seekdb_cuvs_serialize(void* handle, const char* filename)
 {
-  sk_cuvs_index* index = (sk_cuvs_index*)handle;
-  if (!index || !filename) return 1;
-  if (cuvsCagraSerialize(index->res, filename, index->idx, true) != CUVS_SUCCESS) {
-    fprintf(stderr, "[seekdb_cuvs] serialize failed: %s\n", cuvsGetLastErrorText());
+  sk_cuvs_index* h = (sk_cuvs_index*)handle;
+  if (!h || !filename || !filename[0]) return 1;
+  /* Keep V5's graph + original FP32 dataset snapshot, including its format. */
+  if (cuvsCagraSerialize(h->res, filename, h->idx, true) != CUVS_SUCCESS) {
+    fprintf(stderr, "[seekdb_cuvs] serialize failed: %s\n", last_error());
     return 1;
   }
   return 0;
@@ -110,36 +222,37 @@ int seekdb_cuvs_serialize(void* handle, const char* filename)
 
 void* seekdb_cuvs_deserialize(const char* filename, long n, long dim)
 {
-  if (!filename || n <= 0 || dim <= 0) return NULL;
-  sk_cuvs_index* index = (sk_cuvs_index*)calloc(1, sizeof(*index));
-  if (!index) return NULL;
-  if (cuvsResourcesCreate(&index->res) != CUVS_SUCCESS) goto fail;
-  if (cuvsCagraIndexParamsCreate(&index->ip) != CUVS_SUCCESS) goto fail_res;
-  if (cuvsCagraIndexCreate(&index->idx) != CUVS_SUCCESS) goto fail_ip;
-  if (cuvsCagraDeserialize(index->res, filename, index->idx) != CUVS_SUCCESS) goto fail_idx;
-  {
-    int64_t actual_n = 0;
-    int64_t actual_dim = 0;
-    if (cuvsCagraIndexGetSize(index->idx, &actual_n) != CUVS_SUCCESS ||
-        cuvsCagraIndexGetDims(index->idx, &actual_dim) != CUVS_SUCCESS ||
-        actual_n != n || actual_dim != dim) {
-      fprintf(stderr, "[seekdb_cuvs] snapshot shape mismatch: %ld x %ld, expected %ld x %ld\n",
-              (long)actual_n, (long)actual_dim, n, dim);
-      goto fail_idx;
-    }
+  size_t bytes;
+  if (!filename || !filename[0] || tensor_bytes(n, dim, sizeof(float), &bytes)) return NULL;
+  sk_cuvs_index* h = (sk_cuvs_index*)calloc(1, sizeof(*h));
+  if (!h) return NULL;
+  const char* stage = "resource create";
+  char error[512];
+  int64_t actual_n = 0, actual_dim = 0;
+  if (cuvsResourcesCreate(&h->res) != CUVS_SUCCESS) goto fail;
+  stage = "index params create";
+  if (cuvsCagraIndexParamsCreate(&h->ip) != CUVS_SUCCESS) goto fail;
+  stage = "index create";
+  if (cuvsCagraIndexCreate(&h->idx) != CUVS_SUCCESS) goto fail;
+  stage = "CAGRA deserialize";
+  if (cuvsCagraDeserialize(h->res, filename, h->idx) != CUVS_SUCCESS) goto fail;
+  stage = "snapshot shape check";
+  if (cuvsCagraIndexGetSize(h->idx, &actual_n) != CUVS_SUCCESS
+      || cuvsCagraIndexGetDims(h->idx, &actual_dim) != CUVS_SUCCESS) goto fail;
+  if (actual_n != n || actual_dim != dim) {
+    fprintf(stderr, "[seekdb_cuvs] snapshot shape mismatch: %ld x %ld, expected %ld x %ld\n",
+            (long)actual_n, (long)actual_dim, n, dim);
+    goto fail;
   }
-  index->n = n;
-  index->dim = dim;
-  return index;
-fail_idx:
-  cuvsCagraIndexDestroy(index->idx);
-fail_ip:
-  cuvsCagraIndexParamsDestroy(index->ip);
-fail_res:
-  cuvsResourcesDestroy(index->res);
+  h->n = n; h->dim = dim;
+  return h;
 fail:
-  fprintf(stderr, "[seekdb_cuvs] deserialize failed: %s\n", cuvsGetLastErrorText());
-  free(index);
+  snprintf(error, sizeof(error), "%s", last_error());
+  if (h->idx) cuvsCagraIndexDestroy(h->idx);
+  if (h->ip) cuvsCagraIndexParamsDestroy(h->ip);
+  if (h->res) cuvsResourcesDestroy(h->res);
+  free(h);
+  fprintf(stderr, "[seekdb_cuvs] deserialize %s failed: %s\n", stage, error);
   return NULL;
 }
 
@@ -147,6 +260,11 @@ int seekdb_cuvs_cagra_knn(const float* base, long n, long dim,
                           const float* query, long nq, long topk,
                           unsigned int* out_ids)
 {
+  size_t query_bytes, id_bytes, distance_bytes, query_span, id_span, total, base_bytes;
+  if (!base || !query || !out_ids || topk > n
+      || tensor_bytes(n, dim, sizeof(float), &base_bytes)
+      || search_layout(nq, dim, topk, &query_bytes, &id_bytes, &distance_bytes,
+                       &query_span, &id_span, &total)) return 1;
   void* h = seekdb_cuvs_build(base, n, dim);
   if (!h) return 10;
   int rc = seekdb_cuvs_search(h, query, nq, topk, out_ids, NULL);

@@ -5,6 +5,10 @@ Status: **Phase 1 implemented and review-gated** on AMD `gfx1100` with ROCm
 validation assets. Historical feasibility experiments remain available in Git
 history rather than in the product-facing tree.
 
+The local V5 candidate described below has host-only contract coverage. The
+upstream integration status above is not a claim that this candidate has passed
+ROCm compilation, GPU execution, SQL integration, or performance validation.
+
 ## Scope
 
 The backend adds optional hipVS/cuVS acceleration behind seekdb's existing
@@ -47,16 +51,19 @@ seekdb_cuvs_build
 seekdb_cuvs_search
 seekdb_cuvs_free
 seekdb_cuvs_cagra_knn
+seekdb_cuvs_serialize
+seekdb_cuvs_deserialize
 ```
 
 Build seekdb with the resulting library:
 
 ```bash
-./build.sh release \
-  -DOB_BUILD_CUVS=ON \
-  -DOB_BUILD_CUVS_TRACE=OFF \
-  -DCUVS_BRIDGE_LIB=/work/bridge/libseekdb_cuvs_bridge.so \
-  --make -j64
+cmake -S . -B build_release -G "Unix Makefiles" \
+  -DCMAKE_BUILD_TYPE=RelWithDebInfo \
+  -DOB_ENABLE_UNITY=ON -DOB_USE_LLD=ON \
+  -DOB_BUILD_CUVS=ON -DOB_BUILD_CUVS_TRACE=OFF \
+  -DCUVS_BRIDGE_LIB=/work/bridge/libseekdb_cuvs_bridge.so
+cmake --build build_release --target seekdb
 ```
 
 For a CPU-only build, leave the defaults or pass:
@@ -126,12 +133,88 @@ validation comment rather than in the source tree.
 The no-GPU DDL contract remains covered by
 [`vector_index_cuvs_ddl.test`](../../tools/deploy/mysql_test/test_suite/vector_index/t/vector_index_cuvs_ddl.test).
 
+## V5 bridge candidate and host contract tests
+
+This candidate is based on frozen V5 commit
+`634888d9b037153fa143d2c913ba4b25503e1d62`. It retains V5's GPU graph snapshot
+APIs and the original FP32 dataset in the serialized cuVS file; the seekdb
+`OBCUVS02` snapshot container and ID mapping are unchanged. Build parameters stay
+at NN_DESCENT, graph degree 128, intermediate degree 256, and 100 iterations.
+For every search, `itopk_size` remains `max(fresh_default, 512, 4 * topk)` and
+`search_width` stays 4. Reusing a parameter object must not retain a larger
+previous request's `itopk_size`.
+
+The bridge reuses one 256-byte-aligned scratch allocation per handle, containing
+FP32 queries, uint32 neighbor offsets and FP32 distances. A grow releases the old
+allocation before allocating a larger one. Requests above the 8 MiB idle cache
+bound still run, but release their scratch when finished. The bound applies only
+to bridge scratch per handle, not total GPU memory or internal hipVS allocations.
+Failure discards cached search state; pending scratch release is retried before
+further work. Calls sharing a handle, including serialize/free, remain serialized
+as in the current adaptor.
+
+Run the production C file against host-only external API test doubles:
+
+```bash
+cmake -S unittest/hipvs_bridge -B /tmp/seekdb-bridge-host \
+  -DBRIDGE_TEST_SANITIZERS=ON -DCMAKE_BUILD_TYPE=Debug
+cmake --build /tmp/seekdb-bridge-host -j2
+ctest --test-dir /tmp/seekdb-bridge-host --output-on-failure
+/tmp/seekdb-bridge-host/hipvs_bridge_host_tests --allocation-counts
+```
+
+The native targets cover default/small cache limits, 500 changing query shapes
+and inputs, byte layout, all result-copy failures, partial-create cleanup,
+repeated free failures, overflow rejection, V5 parameter equivalence across
+large/small top-k, and snapshot shape/failure/reload ownership. The mock snapshot
+format is explicitly `HOSTMOCK`; it is not the real cuVS format. Allocation-count
+mode reports calls from 100 small bridge queries only, not hipVS internal work.
+`BRIDGE_TEST_SOURCE` can point to an unmodified V5 bridge for a matching count
+comparison on Linux. The unmodified baseline's `long` DLPack shapes may require
+the Linux ABI, unlike this candidate's explicit `int64_t` shapes.
+
+### GPU bridge and fresh-process snapshot probe
+
+The pure-standard-library probe can exercise a real GPU bridge before a full
+seekdb build. Use the same GPU, shape, generated FP32 data and seed for V5 and the
+candidate:
+
+```bash
+python3 docs/gpu-vector-index-hipvs-cuvs/validation/probe_bridge.py \
+  --bridge /workspace/bridge/baseline/libseekdb_cuvs_bridge.so \
+  --output /workspace/evidence/probe-baseline.json
+python3 docs/gpu-vector-index-hipvs-cuvs/validation/probe_bridge.py \
+  --bridge /workspace/bridge/candidate/libseekdb_cuvs_bridge.so \
+  --baseline-report /workspace/evidence/probe-baseline.json \
+  --output /workspace/evidence/probe-candidate.json
+```
+
+Each probe validates changing batches and top-k, unique/legal IDs and returned
+FP32 squared-L2 distances, writes a snapshot, releases the original handle, and
+launches a separate process to reload/query it. GPU mode requires observed device
+FDs and loaded hipVS libraries in both processes. Built and reloaded Recall are
+compared to the matching baseline reports with a 0.005 regression limit on this
+small generated dataset. Timing fields are diagnostic only.
+
+The generated-data Recall@10 floor of 0.75 is a development smoke threshold. It
+does not replace formal SIFT250K/Hidden250K Recall requirements, the official
+4096 single-row SQL query workload, GPU profiling, VRAM checks, or cold-start
+measurements. A bridge reload also does not validate SQL restart/ID mapping.
+Run the upstream `run_gpu_smoke.sh` and the separate
+[`run_ddl_persistence_smoke.sh`](validation/run_ddl_persistence_smoke.sh) on the
+real V5 deployment before accepting SQL lifecycle behavior.
+
+CTest invokes this probe against an explicitly fake backend when Python 3 is
+available. `--host-test` labels results as `host_contract` and always records
+`gpu_execution_observed=false`; cloud workflows never enable that option.
+Passing host tests or C API declaration syntax checks does not verify the actual
+ROCm headers/runtime, real GPU snapshots, Recall, SQL, or speed.
+
 ## Current limitations
 
 - Phase 1 supports dense float32 L2 indexes only.
-- GPU indexes are process-local and rebuilt lazily; persistence and cache reuse
-  are follow-up work.
+- V5 persists GPU graphs and FP32 datasets; this candidate preserves that format
+  and requires real SQL restart validation in addition to bridge-level tests.
 - The explicit batch API rebuilds its CAGRA index per call.
 - GPU validation is manual because upstream CI has no compatible GPU runner.
-- Multi-GPU, long-duration, and snapshot-reload coverage are out of scope for
-  this phase.
+- Multi-GPU and long-duration coverage remain out of scope for this phase.

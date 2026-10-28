@@ -17,12 +17,18 @@ int seekdb_cuvs_cagra_knn(const float* base, long n, long dim,
  *  - seekdb_cuvs_search: runs top-k search for nq queries (row-major f32, dim
  *    cols), writing uint32 row offsets to out_ids[nq*topk] and (if non-NULL) L2
  *    distances to out_dist[nq*topk]. Returns 0 on success.
+ *    Scratch allocations up to 8 MiB and V5 search parameters are cached per
+ *    handle. Larger scratch allocations are released after the request; failed
+ *    releases are retried before further searches. Calls sharing a handle,
+ *    including serialize/free, must be serialized as in the vector adaptor.
  *  - seekdb_cuvs_free: releases the handle.
  * All ROCm/cuVS state lives inside the .so; seekdb only ever sees these C symbols. */
 void* seekdb_cuvs_build(const float* base, long n, long dim);
 int   seekdb_cuvs_search(void* handle, const float* query, long nq, long topk,
                          unsigned int* out_ids, float* out_dist);
 void  seekdb_cuvs_free(void* handle);
+/* V5 snapshot APIs retain the GPU graph and original FP32 dataset. A reloaded
+ * handle starts with no search scratch; n/dim must match the stored snapshot. */
 int seekdb_cuvs_serialize(void* handle, const char* filename);
 void* seekdb_cuvs_deserialize(const char* filename, long n, long dim);
 #ifdef __cplusplus
