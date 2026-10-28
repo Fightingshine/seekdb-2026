@@ -140,8 +140,8 @@ This candidate is based on frozen V5 commit
 APIs and reads V5 `OBCUVS02` snapshots. New seekdb snapshots use `OBCUVS03`, with
 one original FP32 dataset, the external IDs and the unchanged GPU graph.
 Build parameters are dimension-aware: 128D data uses NN_DESCENT with graph
-degree 128, intermediate degree 256 and 25 iterations; data above 128D uses
-degree 144, intermediate degree 288 and 50 iterations. The wider graph and
+degree 128, intermediate degree 256 and 5 iterations; data above 128D uses
+degree 144, intermediate degree 288 and 20 iterations. The wider graph and
 larger iteration budget are selected for higher-dimensional recall. For every
 search, `itopk_size` remains `max(fresh_default, 512, 4 * topk)` and
 `search_width` stays 4. Reusing a parameter object must not retain a larger
@@ -152,14 +152,16 @@ rows) compare the candidate with the unmodified V5 bridge on the same host:
 
 | Dataset | Profile | Build | vs V5 | Recall@10 | Recall@100 |
 | --- | --- | ---: | ---: | ---: | ---: |
-| SIFT 250K, 128D | 128/256/25 | 17.18 s | 2.66x | 1.00000 | 0.99998 |
+| SIFT 250K, 128D | 128/256/5 | 9.45 s | 4.84x | 1.00000 | 0.999844 |
 | V5, SIFT 250K, 128D | 128/256/100 | 45.73 s | 1.00x | 1.00000 | 0.99999 |
-| 256D random proxy | 144/288/50 | 25.29 s | 1.54x | 0.92422 | 0.85918 |
-| V5, 256D random proxy | 128/256/100 | 38.83 s | 1.00x | 0.89688 | 0.82594 |
+| 256D random proxy | 144/288/20 | 17.16 s | 2.26x | 0.908984 | 0.844531 |
+| V5, 256D random proxy | 128/256/100 | 38.83 s | 1.00x | 0.896875 | 0.825937 |
 
-Single-row bridge search throughput was 362 vs 372 QPS on SIFT and 261 vs 275
-QPS on the 256D proxy, both above the 90% gate. These are bridge-level numbers:
-the 256D proxy is synthetic, not Hidden250K, the host is not the official
+Single-row bridge search throughput was 358 vs 372 QPS on SIFT and 262 vs 275
+QPS on the 256D proxy, both above the 90% gate. The weighted build speedup is
+about 3.06x, which would saturate the 14-point construction score if it
+transfers to the organizer's paired run. These are bridge-level numbers: the
+256D proxy is synthetic, not Hidden250K, the host is not the official
 24-core/96GB configuration, and V5 build times here are slower than the
 organizer's 20-27 s reference. The paired official GPU run, SQL path, VRAM and
 Hidden250K recall remain required before any score claim.

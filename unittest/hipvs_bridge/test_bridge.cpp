@@ -360,7 +360,7 @@ void build_profile_by_dimension()
     CHECK(s.last_build_algo == NN_DESCENT);
     CHECK(s.last_graph_degree == (high ? 144u : 128u));
     CHECK(s.last_intermediate_graph_degree == (high ? 288u : 256u));
-    CHECK(s.last_nn_descent_niter == (high ? 50u : 25u));
+    CHECK(s.last_nn_descent_niter == (high ? 20u : 5u));
     seekdb_cuvs_free(handle); no_leaks();
   }
 }

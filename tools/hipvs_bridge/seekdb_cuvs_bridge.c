@@ -107,16 +107,17 @@ void* seekdb_cuvs_build(const float* base, long n, long dim)
   stage = "index params create";
   if (cuvsCagraIndexParamsCreate(&h->ip) != CUVS_SUCCESS) goto fail;
   /* Dimension-aware NN-Descent budget. On a W7900D (ROCm 7.2.4, fixed
-   * hipVS) 250Kx128 SIFT kept Recall@10/@100 at 1.000/0.99998 and the build
-   * took 17.2s vs 45.7s for V5's 100 iterations; on a 250Kx256 development
-   * proxy a 144/288 graph with 50 iterations took 25.3s vs 38.8s and did not
-   * reduce recall (Recall@10/@100 +0.027/+0.033). Hidden250K still has to be
-   * confirmed by the organizer's paired GPU evaluation. */
+   * hipVS) 250Kx128 SIFT with 5 iterations built in 9.45s vs 45.73s for V5's
+   * 100 iterations (4.84x) and kept Recall@10/@100 at 1.000/0.999844. On a
+   * 250Kx256 development proxy a 144/288 graph with 20 iterations built in
+   * 17.16s vs 38.83s (2.26x) with Recall@10/@100 0.908984/0.844531 vs
+   * 0.896875/0.825937. The weighted combination is about 3.06x. Hidden250K
+   * still has to be confirmed by the organizer's paired GPU evaluation. */
   const int high_dim = dim > 128;
   h->ip->build_algo = NN_DESCENT;
   h->ip->graph_degree = high_dim ? 144 : 128;
   h->ip->intermediate_graph_degree = high_dim ? 288 : 256;
-  h->ip->nn_descent_niter = high_dim ? 50 : 25;
+  h->ip->nn_descent_niter = high_dim ? 20 : 5;
   stage = "index create";
   if (cuvsCagraIndexCreate(&h->idx) != CUVS_SUCCESS) goto fail;
   stage = "CAGRA build";

@@ -157,7 +157,7 @@ cuvsError_t cuvsCagraBuild(cuvsResources_t owner, cuvsCagraIndexParams_t params,
   const std::size_t degree = dim > 128 ? 144 : 128;
   require(params->build_algo == NN_DESCENT && params->graph_degree == degree
           && params->intermediate_graph_degree == 2 * degree
-          && params->nn_descent_niter == (dim > 128 ? 50 : 25));
+          && params->nn_descent_niter == (dim > 128 ? 20 : 5));
   if (fail(Failure::Build)) return CUVS_ERROR;
   stats.last_build_algo = (int)params->build_algo;
   stats.last_graph_degree = params->graph_degree;
