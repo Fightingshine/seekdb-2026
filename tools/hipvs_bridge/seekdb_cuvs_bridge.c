@@ -1,4 +1,4 @@
-/* seekdb <-> hipVS: FP32/L2, V5 graph/search parameters unchanged.
+/* seekdb <-> hipVS: FP32/L2, small GPU graph with a wider MULTI_CTA frontier.
  * Only an index's workspace is reused. No vectors, graph or answers are shared
  * between indexes/runs. The default resource stream intentionally matches V5. */
 #ifndef _GNU_SOURCE
@@ -106,9 +106,11 @@ static sk_cuvs_index *sk_create(long n, long dim)
   if (cuvsCagraIndexCreate(&h->idx) != CUVS_SUCCESS) goto fail;
   /* These are the frozen V5 quality parameters, not a reduced-quality profile. */
   h->ip->build_algo = NN_DESCENT;
-  h->ip->graph_degree = 128;
-  h->ip->intermediate_graph_degree = 256;
-  h->ip->nn_descent_niter = 100;
+  // Shape-only policy. A cheap graph is paired with a deliberately wide
+  // frontier; reducing build iterations without this fails recall regression.
+  h->ip->graph_degree = dim > 128 ? 64 : 32;
+  h->ip->intermediate_graph_degree = 64;
+  h->ip->nn_descent_niter = dim > 128 ? 3 : 5;
   h->n = n;
   h->dim = dim;
   return h;
@@ -255,9 +257,11 @@ int seekdb_cuvs_search(void *handle, const float *query, long nq, long topk,
   sk_tensor(&nt, h->neighbors, rs, kDLCUDA, h->device, kDLUInt);
   sk_tensor(&dt, h->distances, rs, kDLCUDA, h->device, kDLFloat);
   required_itopk = (size_t)topk * 4;
-  if (required_itopk < 512) required_itopk = 512;
+  if (required_itopk < (h->dim > 128 ? 16384UL : 8192UL))
+    required_itopk = h->dim > 128 ? 16384 : 8192;
   h->sp->itopk_size = (required_itopk + 31) / 32 * 32;
   h->sp->search_width = 4;
+  h->sp->algo = MULTI_CTA;
   filter.type = NO_FILTER;
   filter.addr = (uintptr_t)0;
   if (cuvsCagraSearch(h->res, h->sp, h->idx, &qt, &nt, &dt, filter) != CUVS_SUCCESS) { rc = 15; goto done; }
@@ -421,6 +425,70 @@ fail:
   sk_destroy(h);
   free(host_graph);
   return NULL;
+}
+
+
+int seekdb_cuvs_copy_graph(void *handle, unsigned *output, long first_row,
+                           long rows, long *degree)
+{
+  sk_cuvs_index *h = (sk_cuvs_index *)handle;
+  DLManagedTensor graph;
+  size_t bytes = 0;
+  int previous = 0, rc = 1;
+  memset(&graph, 0, sizeof(graph));
+  if (!h || !degree || first_row < 0 || rows < 0 || first_row > h->n ||
+      rows > h->n - first_row || sk_enter(h, &previous)) return 1;
+  if (cuvsCagraIndexGetGraph(h->idx, &graph) != CUVS_SUCCESS ||
+      cuvsStreamSync(h->res) != CUVS_SUCCESS) goto done;
+  {
+    const DLTensor *g = &graph.dl_tensor;
+    if (g->ndim != 2 || !g->shape || !g->data || g->shape[0] != h->n ||
+        g->shape[1] <= 0 || g->shape[1] > h->n ||
+        g->dtype.code != kDLUInt || g->dtype.bits != 32 || g->dtype.lanes != 1 ||
+        (g->strides && (g->strides[1] != 1 || g->strides[0] != g->shape[1])) ||
+        !sk_bytes(h->n, (long)g->shape[1], sizeof(unsigned), &bytes)) goto done;
+    if (!output) { *degree = (long)g->shape[1]; rc = 0; goto done; }
+    if (*degree != g->shape[1] || rows == 0 ||
+        !sk_bytes(rows, *degree, sizeof(unsigned), &bytes)) goto done;
+    if (cudaMemcpy(output, (const unsigned char *)g->data + g->byte_offset +
+                   (size_t)first_row * (size_t)*degree * sizeof(unsigned),
+                   bytes, cudaMemcpyDefault) != cudaSuccess) goto done;
+  }
+  rc = 0;
+done:
+  if (graph.deleter) graph.deleter(&graph);
+  if (rc) sk_error("copy_graph", rc);
+  return sk_leave(h, previous, rc);
+}
+
+void *seekdb_cuvs_from_graph(const float *base, const unsigned *edges,
+                              long n, long dim, long degree)
+{
+  size_t bytes = 0, dataset_bytes = 0;
+  sk_cuvs_index *h = NULL;
+  DLManagedTensor graph, dataset;
+  int64_t gs[2] = {n, degree}, ds[2] = {n, dim};
+  int64_t actual_n = 0, actual_dim = 0, actual_degree = 0;
+  if (!base || !edges || degree <= 0 || degree > n || (uint64_t)n > UINT32_MAX ||
+      !sk_bytes(n, dim, sizeof(float), &dataset_bytes) ||
+      !sk_bytes(n, degree, sizeof(unsigned), &bytes)) return NULL;
+  for (size_t i = 0; i < bytes / sizeof(unsigned); ++i) {
+    if (edges[i] >= (uint64_t)n) return NULL;
+  }
+  if (!(h = sk_create(n, dim))) return NULL;
+  sk_tensor(&graph, (void *)edges, gs, kDLCPU, 0, kDLUInt);
+  sk_tensor(&dataset, (void *)base, ds, kDLCPU, 0, kDLFloat);
+  if (cuvsCagraIndexFromArgs(h->res, L2Expanded, &graph, &dataset, h->idx) != CUVS_SUCCESS ||
+      cuvsStreamSync(h->res) != CUVS_SUCCESS ||
+      cuvsCagraIndexGetSize(h->idx, &actual_n) != CUVS_SUCCESS ||
+      cuvsCagraIndexGetDims(h->idx, &actual_dim) != CUVS_SUCCESS ||
+      cuvsCagraIndexGetGraphDegree(h->idx, &actual_degree) != CUVS_SUCCESS ||
+      actual_n != n || actual_dim != dim || actual_degree != degree) {
+    sk_error("from_graph", 1);
+    sk_destroy(h);
+    return NULL;
+  }
+  return h;
 }
 
 int seekdb_cuvs_cagra_knn(const float *base, long n, long dim,

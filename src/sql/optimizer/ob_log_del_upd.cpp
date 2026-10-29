@@ -397,9 +397,15 @@ int ObLogDelUpd::generate_ddl_slice_id_expr()
   ObLogicalOperator *consumer = nullptr;
   ObLogExchange *producer = nullptr;
   ObOptimizerContext &ctx = get_plan()->get_optimizer_context();
+  sort_op = get_child(ObLogicalOperator::first_child);
+  // A GPU snapshot buffers (VID, vector) pairs without requiring input order.
+  // Its planner can omit Sort; the exchange still owns the same slice IDs.
+  consumer = nullptr != sort_op && sort_op->get_type() == log_op_def::LOG_SORT
+      ? sort_op->get_child(ObLogicalOperator::first_child) : sort_op;
   if (OB_FAIL(ObRawExprUtils::build_pseudo_ddl_slice_id(ctx.get_expr_factory(), *ctx.get_session_info(), ddl_slice_expr))) {
-  } else if (OB_ISNULL(sort_op = get_child(ObLogicalOperator::first_child)) || sort_op->get_type() != log_op_def::LOG_SORT // sort op
-      || OB_ISNULL(consumer = sort_op->get_child(ObLogicalOperator::first_child)) || consumer->get_type() != log_op_def::LOG_EXCHANGE // exchange consumer
+  } else if (OB_ISNULL(consumer) || consumer->get_type() != log_op_def::LOG_EXCHANGE
+      || OB_ISNULL(consumer->get_child(ObLogicalOperator::first_child))
+      || consumer->get_child(ObLogicalOperator::first_child)->get_type() != log_op_def::LOG_EXCHANGE
       || OB_ISNULL(producer = static_cast<ObLogExchange *>(consumer->get_child(ObLogicalOperator::first_child))) || !producer->is_producer()) {
     ret = OB_ERR_UNEXPECTED;
     LOG_WARN("get ddl slice id producer failed", K(ret), KPC(sort_op), KPC(consumer), KPC(producer));

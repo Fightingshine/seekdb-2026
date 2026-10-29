@@ -1,5 +1,13 @@
 # hipVS/cuVS GPU vector backend
 
+## 当前参赛版本：2026-10-29 组合优化
+
+当前分支在 V5 冻结基线上组合线程/显存复用、DDL 批量输入、窄条件消除排序、
+仅限稠密 L2 GPU 新建索引的并发辅助表、图快照直写和严格无损的 FP16 存储。
+完整说明和验证边界见 `contest/COMBINED_V5.md`，以该文档为当前版本入口。
+以下 Phase 1 部分是历史接入说明；通用构建示例不能替代赛事固定的 CMake 命令。
+
+
 Status: **Phase 1 implemented and review-gated** on AMD `gfx1100` with ROCm
 7.2.4. This directory documents the current integration and its reproducible
 validation assets. Historical feasibility experiments remain available in Git
@@ -47,6 +55,9 @@ seekdb_cuvs_build
 seekdb_cuvs_search
 seekdb_cuvs_free
 seekdb_cuvs_cagra_knn
+seekdb_cuvs_serialize / seekdb_cuvs_deserialize
+seekdb_cuvs_serialize_graph / seekdb_cuvs_deserialize_graph
+seekdb_cuvs_copy_graph / seekdb_cuvs_from_graph
 ```
 
 Build seekdb with the resulting library:
@@ -129,12 +140,12 @@ The no-GPU DDL contract remains covered by
 ## Current limitations
 
 - Phase 1 supports dense float32 L2 indexes only.
-- GPU indexes are process-local and rebuilt lazily; persistence and cache reuse
-  are follow-up work.
+- V5 offline DDL persists the GPU graph and original FP32 semantics; reload imports
+  the saved graph without rebuilding. Process-local lazy build remains a dynamic path.
 - The explicit batch API rebuilds its CAGRA index per call.
 - GPU validation is manual because upstream CI has no compatible GPU runner.
-- Multi-GPU, long-duration, and snapshot-reload coverage are out of scope for
-  this phase.
+- Multi-GPU and long-duration validation remain outside current coverage;
+  snapshot reload is exercised by the V5 SQL development regressions.
 
 
 ## 2026-10-28：V5 本地优化候选

@@ -26,6 +26,7 @@
 #include "storage/tx_storage/ob_ls_service.h"
 #include "query/engine/expr/ob_expr_lob_utils.h"
 #include "query/engine/expr/ob_array_expr_utils.h"
+#include <vector>
 
 using namespace oceanbase::storage;
 using namespace oceanbase::common;
@@ -959,13 +960,78 @@ int ObHNSWIndexAppendBufferOperator::append_row(
   return ret;
 }
 
+int ObHNSWIndexAppendBufferOperator::append_gpu_batch(
+    const ObBatchDatumRows &rows, ObDDLTabletContext *tablet_context)
+{
+  int ret = OB_SUCCESS;
+  const int64_t batch_limit = 1024;
+  ObIVectorIndexRuntime *service = ::oceanbase::share::server_service<::oceanbase::storage::ObIVectorIndexRuntime>();
+  ObPluginVectorIndexAdapterGuard guard;
+  const auto &vectors = rows.vectors_;
+  if (OB_ISNULL(service) || vec_dim_ <= 0 || vector_vid_col_idx_ < 0 || vector_col_idx_ < 0 ||
+      vectors.count() <= vector_vid_col_idx_ || vectors.count() <= vector_col_idx_) {
+    ret = OB_ERR_UNEXPECTED;
+  } else if (OB_FAIL(service->acquire_adapter_guard(tablet_id_,
+                 ObIndexType::INDEX_TYPE_VEC_INDEX_SNAPSHOT_DATA_LOCAL, guard,
+                 &tablet_context->vector_index_ctx_->vec_idx_param_, vec_dim_))) {
+  } else if (OB_ISNULL(guard.get_adatper())) {
+    ret = OB_ERR_UNEXPECTED;
+  } else {
+    // Bound scratch independently of the scan batch size. One adaptor call per
+    // batch avoids repeating tablet validation, locking and setup for each row.
+    const int64_t memory_rows = std::max<int64_t>(1, (1024 * 1024) / (vec_dim_ * sizeof(float)));
+    const int64_t capacity = std::min(std::min(batch_limit, memory_rows), rows.row_count_);
+    std::vector<float> values(static_cast<size_t>(capacity) * vec_dim_);
+    std::vector<int64_t> ids(capacity);
+    int count = 0;
+    for (int64_t row = 0; OB_SUCC(ret) && row < rows.row_count_; ++row) {
+      row_allocator_.reuse();
+      if (vectors.at(vector_col_idx_)->is_null(row)) {
+        continue;
+      }
+      ObString value = vectors.at(vector_col_idx_)->get_string(row);
+      if (OB_FAIL(read_full_lob_string(row_allocator_, ObLongTextType, CS_TYPE_BINARY, true, value))) {
+      } else if (value.empty()) {
+        continue;
+      } else if (value.length() != vec_dim_ * static_cast<int64_t>(sizeof(float)) ||
+                 vectors.at(vector_vid_col_idx_)->is_null(row)) {
+        ret = OB_ERR_UNEXPECTED;
+        LOG_WARN("invalid dense GPU input row", K(ret), K(vec_dim_), K(value.length()));
+      } else {
+        MEMCPY(values.data() + static_cast<size_t>(count) * vec_dim_, value.ptr(), value.length());
+        ids[count++] = vectors.at(vector_vid_col_idx_)->get_int(row);
+        if (count == capacity) {
+          ret = guard.get_adatper()->add_snap_index(values.data(), ids.data(), nullptr, 0, count);
+          count = 0;
+        }
+      }
+    }
+    if (OB_SUCC(ret) && count > 0) {
+      ret = guard.get_adatper()->add_snap_index(values.data(), ids.data(), nullptr, 0, count);
+    }
+  }
+  row_allocator_.reuse();
+  return ret;
+}
+
 int ObHNSWIndexAppendBufferOperator::append_row_file(ObDDLRowFile *row_file, ObDDLTabletContext *tablet_context)
 {
   int ret = OB_SUCCESS;
   ObBatchDatumRows *datum_rows = nullptr;
+  bool batch_gpu = false;
+  const int64_t start_us = ObTimeUtility::current_time();
+  int64_t input_rows = 0;
   if (OB_ISNULL(row_file) || OB_ISNULL(tablet_context)) {
     ret = OB_INVALID_ARGUMENT;
     LOG_WARN("invalid arguments", K(ret), KP(row_file), KP(tablet_context));
+  }
+  if (OB_SUCC(ret)) {
+    ObVectorIndexParam param;
+    if (OB_SUCCESS == ObVectorIndexUtil::parser_params_from_string(vec_idx_param_, VIT_HNSW_INDEX, param)) {
+      batch_gpu = param.lib_ == VIAL_CUVS && param.dist_algorithm_ == VIDA_L2 &&
+                  param.extra_info_actual_size_ == 0 &&
+                  (param.type_ == VIAT_HNSW || param.type_ == VIAT_HGRAPH);
+    }
   }
   while (OB_SUCC(ret)) {
     if (OB_FAIL(row_file->get_next_batch(datum_rows))) {
@@ -978,12 +1044,18 @@ int ObHNSWIndexAppendBufferOperator::append_row_file(ObDDLRowFile *row_file, ObD
     } else {
       const ObArray<common::ObIVector *> &vectors = datum_rows->vectors_;
       const int64_t total_row_count = datum_rows->row_count_;
-      for (int64_t i = 0; OB_SUCC(ret) && i < total_row_count; ++i) {
+      input_rows += total_row_count;
+      if (batch_gpu) {
+        ret = append_gpu_batch(*datum_rows, tablet_context);
+      }
+      for (int64_t i = 0; !batch_gpu && OB_SUCC(ret) && i < total_row_count; ++i) {
         if (OB_FAIL(append_row(i, vectors, tablet_context))) {
         }
       }
     }
   }
+  LOG_INFO("vector DDL input append finished", K(ret), K(tablet_id_), K(input_rows), K(batch_gpu),
+           "elapsed_us", ObTimeUtility::current_time() - start_us);
   return ret;
 }
 
@@ -1113,6 +1185,9 @@ int ObHNSWIndexBuildOperator::execute(
 {
   int ret = OB_SUCCESS;
   int end_trans_ret = OB_SUCCESS;
+  const int64_t start_us = ObTimeUtility::current_time();
+  int64_t serialize_us = 0;
+  int64_t commit_us = 0;
   ObDDLTabletContext *tablet_context = nullptr;
   output_chunk.reset();
   result_state = ObPipelineOperator::NEED_MORE_INPUT;
@@ -1129,12 +1204,16 @@ int ObHNSWIndexBuildOperator::execute(
     if (OB_FAIL(ObInsertLobColumnHelper::start_trans(false/*is_for_read*/, timeout_us, tx_desc))) {
     } else if (OB_FAIL(serialize_vector_index(&op_allocator_, tx_desc, tablet_context->vector_index_ctx_->lob_inrow_threshold_, index_type, *tablet_context->vector_index_ctx_))) {
     }
+    serialize_us = ObTimeUtility::current_time() - start_us;
+    const int64_t commit_start_us = ObTimeUtility::current_time();
     if (OB_NOT_NULL(tx_desc)) {
       if (OB_SUCCESS != (end_trans_ret = storage::ObInsertLobColumnHelper::end_trans(tx_desc, OB_SUCCESS != ret, INT64_MAX))) {
         LOG_WARN("fail to end read trans", K(ret), K(end_trans_ret));
         ret = end_trans_ret;
       }
     }
+    commit_us = ObTimeUtility::current_time() - commit_start_us;
+    LOG_INFO("vector DDL snapshot transaction finished", K(ret), K(tablet_id_), K(serialize_us), K(commit_us));
     if (OB_SUCC(ret)) {
       output_chunk.type_ = ObChunk::DAG_TABLET_CONTEXT;
       output_chunk.data_ptr_ = input_chunk.data_ptr_;

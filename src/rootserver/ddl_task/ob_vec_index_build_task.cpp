@@ -26,6 +26,7 @@
 #include "rootserver/ob_local_management_service.h"
 #include "storage/ddl/ob_ddl_lock.h"
 #include "sql/resolver/ddl/ob_vec_index_builder_util.h"
+#include "query/vector/ob_vector_index_util.h"
 
 using namespace oceanbase::share;
 
@@ -241,7 +242,19 @@ int ObVecIndexBuildTask::process()
       break;
     }
     case ObDDLTaskStatus::GENERATE_ROWKEY_VID_SCHEMA: {
-      if (OB_FAIL(prepare_rowkey_vid_table())) {
+      // Parallel submission is an optimization for the dense GPU path only.
+      // Leave CPU, hybrid, partitioned and rebuild DDL state machines unchanged.
+      ObVectorIndexParam gpu_param;
+      const bool parallel_gpu_aux = !is_rebuild_index_ && !is_post_create_hybrid_vector_ &&
+          !create_index_arg_.index_schema_.is_partitioned_table() &&
+          OB_SUCCESS == ObVectorIndexUtil::parser_params_from_string(
+              create_index_arg_.index_schema_.get_index_params(), VIT_HNSW_INDEX, gpu_param) &&
+          gpu_param.lib_ == VIAL_CUVS && gpu_param.dist_algorithm_ == VIDA_L2 &&
+          (gpu_param.type_ == VIAT_HNSW || gpu_param.type_ == VIAT_HGRAPH);
+      if (!parallel_gpu_aux) {
+        if (OB_FAIL(prepare_rowkey_vid_table())) {
+        }
+      } else if (OB_FAIL(prepare_all_aux_tables())) {
       }
       break;
     }
@@ -501,7 +514,8 @@ int ObVecIndexBuildTask::get_next_status(share::ObDDLTaskStatus &next_status)
         break;
       }
       case ObDDLTaskStatus::WAIT_ROWKEY_VID_TABLE_COMPLEMENT: {
-        next_status = ObDDLTaskStatus::GENERATE_VEC_AUX_SCHEMA;
+        next_status = is_rebuild_index_ ? ObDDLTaskStatus::GENERATE_VEC_AUX_SCHEMA
+                                        : ObDDLTaskStatus::VALIDATE_CHECKSUM;
         break;
       }
       case ObDDLTaskStatus::GENERATE_VEC_AUX_SCHEMA: {
@@ -640,6 +654,81 @@ int ObVecIndexBuildTask::prepare_rowkey_vid_table()
   } else if (OB_FAIL(ret) && !ObIDDLTask::in_ddl_retry_white_list(ret)) {
     (void)switch_status(ObDDLTaskStatus::FAIL, false, ret);  // allow clean up
     LOG_INFO("prepare failed", K(ret), K(parent_task_id_), K(task_id_), K(*this));
+    ret = OB_SUCCESS;
+  }
+  return ret;
+}
+
+int ObVecIndexBuildTask::prepare_all_aux_tables()
+{
+  int ret = OB_SUCCESS;
+  bool state_finished = false;
+  const ObIndexType rowkey_vid_type = ObIndexType::INDEX_TYPE_VEC_ROWKEY_VID_LOCAL;
+  const ObIndexType domain_table_type = is_post_create_hybrid_vector_ ?
+                                        ObIndexType::INDEX_TYPE_HYBRID_INDEX_LOG_LOCAL :
+                                        ObIndexType::INDEX_TYPE_VEC_DELTA_BUFFER_LOCAL;
+  const ObIndexType hybrid_embedded_vec_type = ObIndexType::INDEX_TYPE_HYBRID_INDEX_EMBEDDED_LOCAL;
+  const ObIndexType vid_rowkey_type = ObIndexType::INDEX_TYPE_VEC_VID_ROWKEY_LOCAL;
+  const ObIndexType index_id_type = ObIndexType::INDEX_TYPE_VEC_INDEX_ID_LOCAL;
+  const ObIndexType snapshot_type = ObIndexType::INDEX_TYPE_VEC_INDEX_SNAPSHOT_DATA_LOCAL;
+  if (OB_UNLIKELY(!is_inited_)) {
+    ret = OB_NOT_INIT;
+    LOG_WARN("not init", K(ret));
+  } else if (ObDDLTaskStatus::GENERATE_ROWKEY_VID_SCHEMA != task_status_) {
+    ret = OB_STATE_NOT_MATCH;
+    LOG_WARN("task status not match", K(ret), K(task_status_));
+  } else if (use_vid_ && OB_FAIL(prepare_aux_table(rowkey_vid_type,
+                                                   rowkey_vid_task_submitted_,
+                                                   rowkey_vid_aux_table_id_,
+                                                   rowkey_vid_task_id_))) {
+    LOG_WARN("failed to prepare rowkey vid aux table", K(ret), K(rowkey_vid_task_submitted_));
+  } else if (!use_vid_ && FALSE_IT(rowkey_vid_task_submitted_ = true)) {
+  } else if (OB_FAIL(prepare_aux_table(domain_table_type,
+                                       delta_buffer_task_submitted_,
+                                       delta_buffer_table_id_,
+                                       delta_buffer_task_id_))) {
+    LOG_WARN("failed to prepare delta buffer aux table", K(ret), K(delta_buffer_task_submitted_));
+  } else if (is_post_create_hybrid_vector_ &&
+             OB_FAIL(prepare_aux_table(hybrid_embedded_vec_type,
+                                       hybrid_vector_embedded_vec_task_submitted_,
+                                       hybrid_vector_embedded_vec_table_id_,
+                                       hybrid_vector_embedded_vec_task_id_))) {
+    LOG_WARN("failed to prepare hybrid embedded aux table", K(ret));
+  } else if (use_vid_ && OB_FAIL(prepare_aux_table(vid_rowkey_type,
+                                                   vid_rowkey_task_submitted_,
+                                                   vid_rowkey_aux_table_id_,
+                                                   vid_rowkey_task_id_))) {
+    LOG_WARN("failed to prepare vid rowkey aux table", K(ret), K(vid_rowkey_task_submitted_));
+  } else if (!use_vid_ && FALSE_IT(vid_rowkey_task_submitted_ = true)) {
+  } else if (OB_FAIL(prepare_aux_table(index_id_type,
+                                       index_id_task_submitted_,
+                                       index_id_table_id_,
+                                       index_id_task_id_))) {
+    LOG_WARN("failed to prepare index id aux table", K(ret), K(index_id_task_submitted_));
+  } else if (OB_FAIL(prepare_aux_table(snapshot_type,
+                                       index_snapshot_data_task_submitted_,
+                                       index_snapshot_data_table_id_,
+                                       index_snapshot_task_id_))) {
+    LOG_WARN("failed to prepare snapshot data aux table", K(ret), K(index_snapshot_data_task_submitted_));
+  }
+  if (OB_SUCC(ret) && rowkey_vid_task_submitted_ && delta_buffer_task_submitted_ &&
+      vid_rowkey_task_submitted_ && index_id_task_submitted_ &&
+      index_snapshot_data_task_submitted_ &&
+      (!is_post_create_hybrid_vector_ || hybrid_vector_embedded_vec_task_submitted_)) {
+    state_finished = true;
+  }
+  if (state_finished && OB_SUCC(ret)) {
+    ObDDLTaskStatus next_status;
+    if (OB_FAIL(get_next_status(next_status))) {
+    } else {
+      (void)switch_status(next_status, true, ret);
+      LOG_INFO("all aux tables submitted", K(ret), K(parent_task_id_), K(task_id_),
+               K(*this));
+    }
+  } else if (OB_FAIL(ret) && !ObIDDLTask::in_ddl_retry_white_list(ret)) {
+    (void)switch_status(ObDDLTaskStatus::FAIL, false, ret);
+    LOG_INFO("prepare all aux tables failed", K(ret), K(parent_task_id_), K(task_id_),
+             K(*this));
     ret = OB_SUCCESS;
   }
   return ret;
@@ -939,7 +1028,11 @@ int ObVecIndexBuildTask::wait_aux_table_complement()
   } else if (is_rebuild_index_ &&
             (ObDDLTaskStatus::WAIT_ROWKEY_VID_TABLE_COMPLEMENT == task_status_)) {
     state_finished = true;
-  } else if (!use_vid_ && ObDDLTaskStatus::WAIT_ROWKEY_VID_TABLE_COMPLEMENT == task_status_) {
+  } else if (!use_vid_ && ObDDLTaskStatus::WAIT_ROWKEY_VID_TABLE_COMPLEMENT == task_status_ &&
+             dependent_task_result_map_.size() == 0) {
+    // Only the old serial path can have nothing else to wait for here. The
+    // all-aux path submits delta/index-id/snapshot even when use_vid_ is false,
+    // so a non-empty map must still be drained before the index is queryable.
     state_finished = true;
   } else {
     int64_t finished_task_cnt = 0;

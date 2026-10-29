@@ -59,6 +59,8 @@ extern "C" int seekdb_cuvs_serialize(void *handle, const char *filename);
 extern "C" void *seekdb_cuvs_deserialize(const char *filename, long n, long dim);
 extern "C" int seekdb_cuvs_serialize_graph(void *handle, const char *filename);
 extern "C" void *seekdb_cuvs_deserialize_graph(const char *filename, const float *base, long n, long dim);
+extern "C" int seekdb_cuvs_copy_graph(void *, unsigned *, long, long, long *);
+extern "C" void *seekdb_cuvs_from_graph(const float *, const unsigned *, long, long, long);
 #else
 // GPU backend not compiled in (OB_BUILD_CUVS=OFF): inert stubs so oblib links
 // without libseekdb_cuvs_bridge.so. ob_cuvs_enabled() is false, so these are
@@ -71,6 +73,8 @@ static int seekdb_cuvs_serialize(void *, const char *) { return -1; }
 static void *seekdb_cuvs_deserialize(const char *, long, long) { return nullptr; }
 static int seekdb_cuvs_serialize_graph(void *, const char *) { return -1; }
 static void *seekdb_cuvs_deserialize_graph(const char *, const float *, long, long) { return nullptr; }
+static int seekdb_cuvs_copy_graph(void *, unsigned *, long, long, long *) { return -1; }
+static void *seekdb_cuvs_from_graph(const float *, const unsigned *, long, long, long) { return nullptr; }
 #endif
 
 namespace oceanbase {
@@ -328,6 +332,59 @@ static bool ob_cuvs_try_search(void *key, vsag::Allocator *alloc,
 
 static const char OB_CUVS_SNAPSHOT_MAGIC[8] = {'O', 'B', 'C', 'U', 'V', 'S', '0', '3'};
 static const char OB_CUVS_SNAPSHOT_MAGIC_V5[8] = {'O', 'B', 'C', 'U', 'V', 'S', '0', '2'};
+// A new tag avoids colliding with either team's OBCUVS03/OBCUVS04 layout.
+static const char OB_CUVS_LOSSLESS_FP16_MAGIC[8] = {'O', 'B', 'C', 'U', 'V', 'S', '0', '5'};
+static uint16_t f32_to_f16_bits(float f) {
+  uint32_t x = 0;
+  memcpy(&x, &f, sizeof(x));
+  const uint32_t sign = (x >> 16) & 0x8000U;
+  const int32_t exp = static_cast<int32_t>((x >> 23) & 0xffU);
+  uint32_t mant = x & 0x7fffffU;
+  if (exp == 0xff) { return static_cast<uint16_t>(sign | 0x7c00U | (mant ? 0x200U : 0)); }
+  int32_t e = exp - 127 + 15;
+  if (e >= 0x1f) { return static_cast<uint16_t>(sign | 0x7c00U); }
+  if (e <= 0) {
+    if (e < -10) { return static_cast<uint16_t>(sign); }
+    mant |= 0x800000U;
+    const uint32_t shift = static_cast<uint32_t>(14 - e);
+    uint32_t half_mant = mant >> shift;
+    const uint32_t rem = mant & ((1U << shift) - 1U);
+    const uint32_t halfway = 1U << (shift - 1U);
+    if (rem > halfway || (rem == halfway && (half_mant & 1U))) { ++half_mant; }
+    return static_cast<uint16_t>(sign | half_mant);
+  }
+  uint32_t half_exp = static_cast<uint32_t>(e) << 10;
+  uint32_t half_mant = mant >> 13;
+  const uint32_t rem = mant & 0x1fffU;
+  if (rem > 0x1000U || (rem == 0x1000U && (half_mant & 1U))) {
+    ++half_mant;
+    if (half_mant == 0x400U) { half_mant = 0; half_exp += 0x400U; }
+  }
+  return static_cast<uint16_t>(sign | half_exp | half_mant);
+}
+static float f16_bits_to_f32(uint16_t h) {
+  const uint32_t sign = static_cast<uint32_t>(h & 0x8000U) << 16;
+  uint32_t exp = (h >> 10) & 0x1fU;
+  uint32_t mant = h & 0x3ffU;
+  uint32_t x = 0;
+  if (exp == 0) {
+    if (mant == 0) { x = sign; }
+    else {
+      int32_t e = -1;
+      do { ++e; mant <<= 1; } while ((mant & 0x400U) == 0);
+      mant &= 0x3ffU;
+      x = sign | (static_cast<uint32_t>(127 - 15 - e) << 23) | (mant << 13);
+    }
+  } else if (exp == 0x1fU) {
+    x = sign | 0x7f800000U | (mant << 13);
+  } else {
+    x = sign | ((exp - 15 + 127) << 23) | (mant << 13);
+  }
+  float f = 0.0f;
+  memcpy(&f, &x, sizeof(f));
+  return f;
+}
+
 struct ObCuvsSnapshotFile {
   FILE *file_ = ::tmpfile();
   char path_[64] = {};
@@ -361,6 +418,24 @@ static bool ob_cuvs_snapshot_big_stack(ObCuvsSnapshotJob &job) {
   return CuvsWorker::instance().run(ob_cuvs_snapshot_job, &job) && job.rc_ == 0;
 }
 
+// GetGraph returns a GPU view; copy only a bounded chunk on the big-stack worker.
+struct ObCuvsGraphJob {
+  void *handle_; unsigned *output_; long first_; long rows_; long degree_; int rc_;
+};
+static void *ob_cuvs_graph_job(void *arg) {
+  auto *job = static_cast<ObCuvsGraphJob *>(arg);
+  job->rc_ = seekdb_cuvs_copy_graph(job->handle_, job->output_, job->first_, job->rows_, &job->degree_);
+  return nullptr;
+}
+struct ObCuvsImportJob {
+  const float *base_; const unsigned *edges_; long n_; long dim_; long degree_; void *handle_;
+};
+static void *ob_cuvs_import_job(void *arg) {
+  auto *job = static_cast<ObCuvsImportJob *>(arg);
+  job->handle_ = seekdb_cuvs_from_graph(job->base_, job->edges_, job->n_, job->dim_, job->degree_);
+  return nullptr;
+}
+
 static bool ob_cuvs_write(std::ostream &out, const void *data, size_t bytes) {
   const char *p = static_cast<const char *>(data);
   const size_t CHUNK = 64UL * 1024 * 1024;
@@ -380,6 +455,41 @@ static bool ob_cuvs_read(std::istream &in, void *data, size_t bytes) {
     in.read(p, static_cast<std::streamsize>(sz));
     if (in.gcount() != static_cast<std::streamsize>(sz)) { return false; }
     p += sz; bytes -= sz;
+  }
+  return true;
+}
+
+// Reduced-width storage is enabled only when every original FP32 bit pattern
+// survives an FP16 round trip. Arithmetic and the public interface remain FP32.
+static bool ob_cuvs_lossless_half(const std::vector<float> &vecs) {
+  for (float value : vecs) {
+    const float restored = f16_bits_to_f32(f32_to_f16_bits(value));
+    if (!std::isfinite(value) || std::memcmp(&value, &restored, sizeof(value)) != 0) { return false; }
+  }
+  return true;
+}
+static bool ob_cuvs_write_vectors(std::ostream &out, const std::vector<float> &vecs, bool half) {
+  if (!half) { return ob_cuvs_write(out, vecs.data(), vecs.size() * sizeof(float)); }
+  const size_t cap = 1024 * 1024;
+  std::vector<uint16_t> chunk(std::min(cap, vecs.size()));
+  for (size_t first = 0; first < vecs.size(); first += chunk.size()) {
+    const size_t count = std::min(chunk.size(), vecs.size() - first);
+    for (size_t i = 0; i < count; ++i) { chunk[i] = f32_to_f16_bits(vecs[first + i]); }
+    if (!ob_cuvs_write(out, chunk.data(), count * sizeof(uint16_t))) { return false; }
+  }
+  return true;
+}
+static bool ob_cuvs_read_vectors(std::istream &in, std::vector<float> &vecs, bool half) {
+  if (!half) { return ob_cuvs_read(in, vecs.data(), vecs.size() * sizeof(float)); }
+  const size_t cap = 1024 * 1024;
+  std::vector<uint16_t> chunk(std::min(cap, vecs.size()));
+  for (size_t first = 0; first < vecs.size(); first += chunk.size()) {
+    const size_t count = std::min(chunk.size(), vecs.size() - first);
+    if (!ob_cuvs_read(in, chunk.data(), count * sizeof(uint16_t))) { return false; }
+    for (size_t i = 0; i < count; ++i) {
+      vecs[first + i] = f16_bits_to_f32(chunk[i]);
+      if (!std::isfinite(vecs[first + i])) { return false; }
+    }
   }
   return true;
 }
@@ -410,47 +520,60 @@ static bool ob_cuvs_serialize(void *key, std::ostream &out, int &ret) {
     ent->bridge_ = nb; ent->built_n_ = n; ent->ids_ = ent->buf_ids_;
     built = true;
   }
-  ObCuvsSnapshotFile graph;
-  ObCuvsSnapshotJob job{graph.path_, ent->bridge_.get(), static_cast<long>(n), ent->dim_, false, -1};
-  if (graph.file_ == nullptr || !ob_cuvs_snapshot_big_stack(job) ||
-      ::fseeko(graph.file_, 0, SEEK_END) != 0 || ::ftello(graph.file_) <= 0) {
+  ObCuvsGraphJob job{ent->bridge_.get(), nullptr, 0, 0, 0, -1};
+  if (!CuvsWorker::instance().run(ob_cuvs_graph_job, &job) || job.rc_ != 0 ||
+      job.degree_ <= 0 || job.degree_ > static_cast<long>(n) ||
+      static_cast<uint64_t>(n) > (UINT64_MAX - 40) / sizeof(unsigned) / job.degree_) {
     ret = OB_ERR_VSAG_RETURN_ERROR;
     return true;
   }
-  const uint64_t graph_bytes = static_cast<uint64_t>(::ftello(graph.file_));
-  ::rewind(graph.file_);
+  // Preserve the existing OBCUVS03/SKCGR001 wire format. R12's raw graph
+  // format is intentionally not written under this same magic.
+  const uint64_t graph_bytes = 40 + static_cast<uint64_t>(n) * job.degree_ * sizeof(unsigned);
   const int64_t build_us = ObTimeUtility::current_time() - start_us;
   const int32_t dim32 = ent->dim_;
   const int32_t reserved = 0;
   const int64_t n64 = static_cast<int64_t>(n);
-  if (!ob_cuvs_write(out, OB_CUVS_SNAPSHOT_MAGIC, sizeof(OB_CUVS_SNAPSHOT_MAGIC)) ||
+  const bool lossless_half = ob_cuvs_lossless_half(ent->buf_vecs_);
+  const char *magic = lossless_half ? OB_CUVS_LOSSLESS_FP16_MAGIC : OB_CUVS_SNAPSHOT_MAGIC;
+  if (!ob_cuvs_write(out, magic, sizeof(OB_CUVS_SNAPSHOT_MAGIC)) ||
       !ob_cuvs_write(out, &graph_bytes, sizeof(graph_bytes)) ||
       !ob_cuvs_write(out, &dim32, sizeof(dim32)) ||
       !ob_cuvs_write(out, &reserved, sizeof(reserved)) ||
       !ob_cuvs_write(out, &n64, sizeof(n64)) ||
       !ob_cuvs_write(out, ent->buf_ids_.data(), n * sizeof(int64_t)) ||
-      !ob_cuvs_write(out, ent->buf_vecs_.data(), ent->buf_vecs_.size() * sizeof(float))) {
+      !ob_cuvs_write_vectors(out, ent->buf_vecs_, lossless_half)) {
     ret = OB_ERR_UNEXPECTED;
     LOG_WARN("[OBVSAG][cuVS] failed to write snapshot stream", K(ret), KP(key), K(n));
     return true;
   }
-  std::vector<char> chunk(1024 * 1024);
-  uint64_t remaining = graph_bytes;
-  while (remaining > 0) {
-    const size_t bytes = std::min<uint64_t>(remaining, chunk.size());
-    if (::fread(chunk.data(), 1, bytes, graph.file_) != bytes || !ob_cuvs_write(out, chunk.data(), bytes)) {
+  const char graph_magic[8] = {'S','K','C','G','R','0','0','1'};
+  const uint64_t shape[3] = {n, static_cast<uint64_t>(ent->dim_), static_cast<uint64_t>(job.degree_)};
+  const uint32_t extra[2] = {0, 0}; // L2Expanded, reserved
+  if (!ob_cuvs_write(out, graph_magic, sizeof(graph_magic)) ||
+      !ob_cuvs_write(out, shape, sizeof(shape)) || !ob_cuvs_write(out, extra, sizeof(extra))) {
+    ret = OB_ERR_UNEXPECTED;
+    return true;
+  }
+  const size_t chunk_rows = std::max<size_t>(1, (4UL * 1024 * 1024) / sizeof(unsigned) / job.degree_);
+  std::vector<unsigned> chunk(std::min(n, chunk_rows) * job.degree_);
+  for (size_t first = 0; first < n; first += job.rows_) {
+    job.first_ = static_cast<long>(first);
+    job.rows_ = static_cast<long>(std::min(n - first, chunk_rows));
+    job.output_ = chunk.data(); job.rc_ = -1;
+    if (!CuvsWorker::instance().run(ob_cuvs_graph_job, &job) || job.rc_ != 0 ||
+        !ob_cuvs_write(out, chunk.data(), static_cast<size_t>(job.rows_) * job.degree_ * sizeof(unsigned))) {
       ret = OB_ERR_UNEXPECTED;
       return true;
     }
-    remaining -= bytes;
   }
   LOG_INFO("[OBVSAG][cuVS] serialized GPU CAGRA snapshot", KP(key), K(n), K(dim32),
-           K(built), K(build_us), K(graph_bytes));
+           K(built), K(build_us), K(graph_bytes), K(lossless_half));
   return true;
 }
 
 // Consumes the stream after the magic. Registers and marks the handle for GPU search.
-static int ob_cuvs_deserialize(void *key, int expected_dim, std::istream &in, bool compact) {
+static int ob_cuvs_deserialize(void *key, int expected_dim, std::istream &in, bool compact, bool half = false) {
   int ret = OB_SUCCESS;
   uint64_t graph_bytes = 0;
   int32_t dim32 = 0;
@@ -474,11 +597,32 @@ static int ob_cuvs_deserialize(void *key, int expected_dim, std::istream &in, bo
     ent->buf_ids_.resize(n);
     ent->buf_vecs_.resize(n * static_cast<size_t>(dim32));
     if (!ob_cuvs_read(in, ent->buf_ids_.data(), n * sizeof(int64_t)) ||
-        !ob_cuvs_read(in, ent->buf_vecs_.data(), ent->buf_vecs_.size() * sizeof(float))) {
+        !ob_cuvs_read_vectors(in, ent->buf_vecs_, half)) {
       delete ent;
       ret = OB_ERR_UNEXPECTED;
       LOG_WARN("[OBVSAG][cuVS] truncated snapshot payload", K(ret), KP(key), K(n64));
     } else {
+      if (compact) {
+        char magic[8]; uint64_t shape[3] = {0, 0, 0}; uint32_t extra[2] = {0, 0};
+        if (graph_bytes <= 40 || !ob_cuvs_read(in, magic, 8) ||
+            !ob_cuvs_read(in, shape, sizeof(shape)) || !ob_cuvs_read(in, extra, sizeof(extra)) ||
+            std::memcmp(magic, "SKCGR001", 8) != 0 || shape[0] != n || shape[1] != static_cast<uint64_t>(dim32) ||
+            shape[2] == 0 || shape[2] > n || extra[0] != 0 || extra[1] != 0 ||
+            n > (std::numeric_limits<size_t>::max() - 40) / sizeof(unsigned) / shape[2] ||
+            graph_bytes != 40 + static_cast<uint64_t>(n) * shape[2] * sizeof(unsigned)) {
+          delete ent; return OB_ERR_UNEXPECTED;
+        }
+        std::vector<unsigned> edges(n * static_cast<size_t>(shape[2]));
+        if (!ob_cuvs_read(in, edges.data(), edges.size() * sizeof(unsigned))) {
+          delete ent; return OB_ERR_UNEXPECTED;
+        }
+        ObCuvsImportJob import{ent->buf_vecs_.data(), edges.data(), static_cast<long>(n), dim32,
+                              static_cast<long>(shape[2]), nullptr};
+        if (!CuvsWorker::instance().run(ob_cuvs_import_job, &import) || import.handle_ == nullptr) {
+          delete ent; return OB_ERR_VSAG_RETURN_ERROR;
+        }
+        ent->bridge_ = ob_cuvs_wrap(import.handle_);
+      } else {
       ObCuvsSnapshotFile graph;
       std::vector<char> chunk(1024 * 1024);
       uint64_t remaining = graph_bytes;
@@ -500,6 +644,7 @@ static int ob_cuvs_deserialize(void *key, int expected_dim, std::istream &in, bo
         return ret;
       }
       ent->bridge_ = ob_cuvs_wrap(job.handle_);
+      }
       ent->built_n_ = n;
       ent->ids_ = ent->buf_ids_;
       {
@@ -1949,9 +2094,11 @@ int fdeserialize(VectorIndexPtr &index_handler,
       const std::streamsize got = sb->sgetn(magic, sizeof(magic));
       if (got == static_cast<std::streamsize>(sizeof(magic)) &&
           (0 == memcmp(magic, OB_CUVS_SNAPSHOT_MAGIC, sizeof(magic)) ||
-           0 == memcmp(magic, OB_CUVS_SNAPSHOT_MAGIC_V5, sizeof(magic)))) {
-        const bool compact = 0 == memcmp(magic, OB_CUVS_SNAPSHOT_MAGIC, sizeof(magic));
-        return ob_cuvs_deserialize(index_handler, dim, in_stream, compact);
+           0 == memcmp(magic, OB_CUVS_SNAPSHOT_MAGIC_V5, sizeof(magic)) ||
+           0 == memcmp(magic, OB_CUVS_LOSSLESS_FP16_MAGIC, sizeof(magic)))) {
+        const bool half = 0 == memcmp(magic, OB_CUVS_LOSSLESS_FP16_MAGIC, sizeof(magic));
+        const bool compact = half || 0 == memcmp(magic, OB_CUVS_SNAPSHOT_MAGIC, sizeof(magic));
+        return ob_cuvs_deserialize(index_handler, dim, in_stream, compact, half);
       }
       if (sb->pubseekoff(-got, std::ios_base::cur, std::ios_base::in) == std::streampos(-1)) {
         ret = OB_ERR_UNEXPECTED;

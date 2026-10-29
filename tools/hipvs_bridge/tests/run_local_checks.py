@@ -147,6 +147,12 @@ def main():
         for script in (TESTS / "validate_gpu.py", TESTS / "run_local_checks.py"):
             compile(script.read_text(encoding="utf-8"), str(script), "exec")
         report["steps"].append({"name": "python-syntax", "exit_code": 0})
+        for component in ("batch", "plan", "aux_scope"):
+            command = [sys.executable, ROOT / "unittest/hipvs_bridge" / ("test_ddl_" + component + ".py"),
+                       "--repo", ROOT, "--build-dir", out]
+            if args.sanitize:
+                command += ["--sanitizers"]
+            run("ddl-" + component + "-contract", command)
         report["state"] = "passed"
     except Exception as exc:
         report["state"] = "failed"

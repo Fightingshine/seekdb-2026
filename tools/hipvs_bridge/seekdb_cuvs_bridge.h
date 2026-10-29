@@ -33,6 +33,11 @@ void* seekdb_cuvs_deserialize(const char* filename, long n, long dim);
  * No CPU neighbor computation, reduced precision or graph rebuild is used. */
 int seekdb_cuvs_serialize_graph(void* handle, const char* filename);
 void* seekdb_cuvs_deserialize_graph(const char* filename, const float* base, long n, long dim);
+/* Bounded streaming views used by snapshot I/O. No graph recomputation. */
+int seekdb_cuvs_copy_graph(void *handle, unsigned *output, long first_row,
+                           long rows, long *degree);
+void *seekdb_cuvs_from_graph(const float *base, const unsigned *graph,
+                              long n, long dim, long degree);
 #ifdef __cplusplus
 }
 #endif

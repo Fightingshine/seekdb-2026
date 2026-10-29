@@ -68,7 +68,7 @@ cuvsError_t cuvsCagraBuild(cuvsResources_t,cuvsCagraIndexParams_t p,DLManagedTen
  stats.last_build_omp_threads=omp_threads;
 #endif
  if(fail("build"))return CUVS_ERROR;
- assert(p->build_algo==NN_DESCENT&&p->graph_degree==128&&p->intermediate_graph_degree==256&&p->nn_descent_niter==100);
+ assert(p->build_algo==NN_DESCENT&&p->graph_degree==(b->dl_tensor.shape[1]>128?64U:32U)&&p->intermediate_graph_degree==64&&p->nn_descent_niter==(b->dl_tensor.shape[1]>128?3U:5U));
  assert(b->dl_tensor.device.device_type==kDLCPU&&b->dl_tensor.dtype.bits==32);
  x->n=b->dl_tensor.shape[0];x->dim=b->dl_tensor.shape[1];x->degree=p->graph_degree;
  const float *f=(float *)b->dl_tensor.data;x->base.assign(f,f+x->n*x->dim);
@@ -80,7 +80,7 @@ cuvsError_t cuvsCagraSearch(cuvsResources_t res,cuvsCagraSearchParams_t p,cuvsCa
  std::lock_guard<std::recursive_mutex> g(mutex);++stats.searches;stats.last_itopk=p->itopk_size;
  if(fail("search"))return CUVS_ERROR;
  int64_t nq=q->dl_tensor.shape[0],k=n->dl_tensor.shape[1];
- assert(p->itopk_size>=512&&p->itopk_size>=(size_t)k*4&&p->search_width==4);
+ assert(p->itopk_size>=(x->dim>128?16384U:8192U)&&p->itopk_size>=(size_t)k*4&&p->search_width==4&&p->algo==MULTI_CTA);
  assert(q->dl_tensor.device.device_id==device);assert(initialized_on==(void *)res);
  auto *query=(float *)q->dl_tensor.data;auto *ids=(uint32_t *)n->dl_tensor.data;auto *dist=(float *)d->dl_tensor.data;
  std::vector<std::pair<float,uint32_t>> ordered(x->n);

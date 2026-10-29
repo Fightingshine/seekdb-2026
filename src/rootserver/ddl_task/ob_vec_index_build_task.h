@@ -113,6 +113,7 @@ private:
   int construct_create_index_arg(const ObIndexType index_type,
                                   obcall::ObCreateIndexArg &arg);
   int prepare_rowkey_vid_table();
+  int prepare_all_aux_tables();
   int prepare_aux_index_tables();
   int prepare_vid_rowkey_table();
   int construct_rowkey_vid_arg(obcall::ObCreateIndexArg &arg);

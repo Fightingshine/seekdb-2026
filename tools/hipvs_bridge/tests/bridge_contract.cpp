@@ -44,7 +44,7 @@ int main(int argc,char **argv) {
   assert(ids[0]==(unsigned)row&&dist[0]==0);for(long q=0;q<nq;++q){for(long j=0;j<k;++j){assert(ids[q*k+j]<(unsigned)n);assert(std::isfinite(dist[q*k+j]));for(long l=0;l<j;++l)assert(ids[q*k+j]!=ids[q*k+l]);}}};
  check(0,10,1);auto first=mock_stats();for(int i=0;i<8;++i)check(300,10,1);
  assert(mock_stats().allocs==first.allocs);check(10,100,4);auto grown=mock_stats();check(20,100,4);
- assert(mock_stats().allocs==grown.allocs);check(0,10,1);assert(mock_stats().last_itopk==512);
+ assert(mock_stats().allocs==grown.allocs);check(0,10,1);assert(mock_stats().last_itopk==8192);
  assert(seekdb_cuvs_search(h,base.data(),1,n+1,ids.data(),dist.data())!=0);
  assert(seekdb_cuvs_search(h,base.data(),LONG_MAX,100,ids.data(),dist.data())!=0);
  assert(seekdb_cuvs_search(h,base.data(),1,0,ids.data(),dist.data())!=0);
@@ -61,10 +61,26 @@ int main(int argc,char **argv) {
  std::vector<std::thread> clients;for(int c=0;c<4;++c)clients.emplace_back([&,c]{
   unsigned out[10];float ds[10];for(int i=0;i<16;++i){assert(!seekdb_cuvs_search(h,base.data()+c*dim,1,10,out,ds));assert(out[0]==(unsigned)c);}});
  for(auto &t:clients)t.join();
+ // Bounded row views and direct import share the original index ownership rules.
+ long degree=0;assert(!seekdb_cuvs_copy_graph(h,nullptr,0,0,&degree));assert(degree==32);
+ std::vector<unsigned> edges(n*degree);assert(!seekdb_cuvs_copy_graph(h,edges.data(),0,n,&degree));
+ assert(!mock_stats().views);long wrong_degree=degree+1;
+ assert(seekdb_cuvs_copy_graph(h,edges.data(),0,1,&wrong_degree));
+ assert(seekdb_cuvs_copy_graph(h,edges.data(),n,1,&degree));
+ for(auto stage:{"graph_view","copy","sync"}) {mock_fail_once(stage);
+  assert(seekdb_cuvs_copy_graph(h,edges.data(),0,1,&degree));assert(!mock_stats().views);}
+ auto before_import=mock_stats().builds;
+ void *direct=seekdb_cuvs_from_graph(base.data(),edges.data(),n,dim,degree);assert(direct);
+ assert(mock_stats().builds==before_import);assert(!seekdb_cuvs_search(direct,base.data(),1,10,ids.data(),dist.data()));
+ assert(ids[0]==0);seekdb_cuvs_free(direct);
+ unsigned old_edge=edges[0];edges[0]=n;assert(!seekdb_cuvs_from_graph(base.data(),edges.data(),n,dim,degree));
+ edges[0]=old_edge;assert(!seekdb_cuvs_from_graph(nullptr,edges.data(),n,dim,degree));
+ for(auto stage:{"import","sync"}) {mock_fail_once(stage);
+  assert(!seekdb_cuvs_from_graph(base.data(),edges.data(),n,dim,degree));}
  auto native=dir+"/native.cagra",compact=dir+"/compact.cagra";
  assert(!seekdb_cuvs_serialize(h,native.c_str()));assert(!seekdb_cuvs_serialize_graph(h,compact.c_str()));assert(!mock_stats().views);
  std::ifstream file(compact,std::ios::binary);std::string bytes{std::istreambuf_iterator<char>(file),{}};
- assert(bytes.size()==40+n*128*4);assert(!std::memcmp(bytes.data(),"SKCGR001",8));
+ assert(bytes.size()==40+n*32*4);assert(!std::memcmp(bytes.data(),"SKCGR001",8));
  auto builds=mock_stats().builds;void *loaded=seekdb_cuvs_deserialize_graph(compact.c_str(),base.data(),n,dim);assert(loaded);
  assert(mock_stats().builds==builds&&mock_stats().imports>0);
  // Imported graph/dataset are owned by hipVS; the original input can disappear.

@@ -18,6 +18,7 @@
 #include "ob_del_upd_log_plan.h"
 #include "ob_insert_log_plan.h"
 #include "query/vector/ob_vector_index_util.h"
+#include "data_plane/vector/ob_vector_index_schema.h"
 #include "sql/optimizer/ob_log_table_scan.h"
 #include "sql/optimizer/ob_log_delete.h"
 #include "sql/optimizer/ob_log_insert.h"
@@ -1025,6 +1026,30 @@ int ObDelUpdLogPlan::create_online_ddl_plan(ObLogicalOperator *&top,
 {
   int ret = OB_SUCCESS;
   ObExchangeInfo final_exch_info;
+  bool gpu_snapshot_input = false;
+  // Snapshot input is accumulated as (VID, FP32 vector) pairs. Only the later
+  // generated snapshot part rows reach the SSTable writer and need key order.
+  // Restrict the unordered input path to one local partition and DOP 1.
+  // Keep range sampling and slice IDs for the existing idempotent DDL protocol.
+  if (nullptr != index_dml_info && 1 == get_optimizer_context().get_parallel() &&
+      nullptr != get_optimizer_context().get_schema_guard()) {
+    auto &guard = *get_optimizer_context().get_schema_guard();
+    const ObTableSchema *index_schema = nullptr;
+    if (OB_SUCCESS == guard.get_table_schema(index_dml_info->ref_table_id_, index_schema) &&
+        nullptr != index_schema && index_schema->is_vec_index_snapshot_data_type() &&
+        !index_schema->is_partitioned_table()) {
+      const ObTableSchema *data_schema = nullptr;
+      ObString params;
+      int64_t dimension = 0;
+      ObVectorIndexParam param;
+      if (OB_SUCCESS == data_plane::resolve_vector_index_build_schema(
+              guard, *index_schema, data_schema, params, dimension) &&
+          OB_SUCCESS == ObVectorIndexUtil::parser_params_from_string(params, VIT_HNSW_INDEX, param)) {
+        gpu_snapshot_input = param.lib_ == VIAL_CUVS && param.dist_algorithm_ == VIDA_L2 &&
+            (param.type_ == VIAT_HNSW || param.type_ == VIAT_HGRAPH);
+      }
+    }
+  }
   if (OB_ISNULL(top) || OB_ISNULL(table_partition_info)) {
     ret = OB_ERR_UNEXPECTED;
     LOG_WARN("get unexpected null", K(top), K(table_partition_info), K(ret));
@@ -1044,7 +1069,7 @@ int ObDelUpdLogPlan::create_online_ddl_plan(ObLogicalOperator *&top,
         ObStatCollectorType::SAMPLE_SORT, sample_sort_keys,
         table_partition_info->get_part_level()))) {
     } else if (OB_FAIL(allocate_exchange_as_top(top, exch_info))) {
-    } else if (OB_FAIL(allocate_sort_as_top(top, sort_keys))) {
+    } else if (!gpu_snapshot_input && OB_FAIL(allocate_sort_as_top(top, sort_keys))) {
     } else if (OB_FAIL(allocate_pdml_insert_as_top(top,
                                                    is_index_maintenance,
                                                    is_last_dml_op,
@@ -1059,6 +1084,9 @@ int ObDelUpdLogPlan::create_online_ddl_plan(ObLogicalOperator *&top,
     } else if (OB_FAIL(static_cast<ObLogExchange*>(top)->get_sort_keys().assign(
                 px_coord_sort_keys))) {
     } else { /*do nothing*/ }
+  }
+  if (OB_SUCC(ret) && gpu_snapshot_input) {
+    LOG_INFO("GPU snapshot DDL bypasses row sort", "index_table_id", index_dml_info->ref_table_id_);
   }
   return ret;
 }

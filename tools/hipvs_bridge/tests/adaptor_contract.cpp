@@ -56,12 +56,30 @@ int main(){
  std::stringstream snapshot;int rc=-1;assert(ob_cuvs_serialize(&key,snapshot,rc)&&rc==OB_SUCCESS);
  auto bytes=snapshot.str();assert(bytes.substr(0,8)=="OBCUVS03");
  // 32-byte outer header + external IDs + exactly one FP32 payload + compact graph.
- assert(bytes.size()==32+n*8+n*dim*4+40+n*128*4);
+ assert(bytes.size()==32+n*8+n*dim*4+40+n*32*4);
+ // A graph streamed directly into the outer snapshot stays readable by the
+ // pre-combination file API: no incompatible OBCUVS03 schema was introduced.
+ ObCuvsSnapshotFile compat;
+ const size_t graph_start=32+n*8+n*dim*4;
+ assert(std::fwrite(bytes.data()+graph_start,1,bytes.size()-graph_start,compat.file_)==bytes.size()-graph_start);
+ assert(std::fflush(compat.file_)==0);
+ void *old_reader=seekdb_cuvs_deserialize_graph(compat.path_,base.data(),n,dim);assert(old_reader);
+ seekdb_cuvs_free(old_reader);
  auto builds=mock_stats().builds;ob_cuvs_erase(&key);assert_clean();
  snapshot.seekg(8);assert(ob_cuvs_deserialize(&key2,dim,snapshot,true)==OB_SUCCESS);
  assert(mock_stats().builds==builds);search(&key2,12);
  std::stringstream truncated(bytes.substr(8,bytes.size()-17));assert(ob_cuvs_deserialize(&key3,dim,truncated,true)!=OB_SUCCESS);
  assert(g_ob_cuvs_reg.find(&key3)==g_ob_cuvs_reg.end());
+ for(int mode=0;mode<4;++mode) {
+  std::string bad=bytes.substr(8);
+  const size_t graph_start_after_magic=24+n*8+n*dim*4;
+  if(mode==0)bad[graph_start_after_magic]='X';
+  if(mode==1)std::memset(&bad[graph_start_after_magic+24],0xff,8);
+  if(mode==2)std::memset(&bad[graph_start_after_magic+40],0xff,4);
+  if(mode==3)bad[graph_start_after_magic+36]=1;
+  std::stringstream damaged(bad);assert(ob_cuvs_deserialize(&key3,dim,damaged,true)!=OB_SUCCESS);
+  assert(g_ob_cuvs_reg.find(&key3)==g_ob_cuvs_reg.end());
+ }
  // Legacy OBCUVS02 payload from the original bridge API stays readable.
  ObCuvsSnapshotFile legacy;auto ent=g_ob_cuvs_reg[&key2];assert(!seekdb_cuvs_serialize(ent->bridge_.get(),legacy.path_));
  std::fseek(legacy.file_,0,SEEK_END);uint64_t graph_bytes=std::ftell(legacy.file_);std::rewind(legacy.file_);
@@ -75,6 +93,22 @@ int main(){
  const float *dist=nullptr;const int64_t *ids=nullptr;int64_t result_size=0;
  assert(!ob_cuvs_try_search(&key2,nullptr,base.data(),dim,10,dist,ids,result_size,nullptr,false));
  assert(!ob_cuvs_try_search(&key2,nullptr,base.data(),dim+1,10,dist,ids,result_size,nullptr,false));
+ // All finite half bit patterns round-trip, including signed zero/subnormals.
+ for(unsigned h=0;h<65536;++h) {
+  if((h&0x7c00U)==0x7c00U)continue;
+  assert(f32_to_f16_bits(f16_bits_to_f32(static_cast<uint16_t>(h)))==h);
+ }
+ std::vector<float> exact(base.size());for(size_t i=0;i<exact.size();++i)exact[i]=static_cast<float>(i%128);
+ exact[0]=-0.0f;assert(ob_cuvs_lossless_half(exact));
+ ob_cuvs_register(&key3,exact.data(),vids.data(),dim,n);
+ std::stringstream half_snapshot;assert(ob_cuvs_serialize(&key3,half_snapshot,rc)&&rc==OB_SUCCESS);
+ auto half_bytes=half_snapshot.str();assert(half_bytes.substr(0,8)=="OBCUVS05");
+ assert(half_bytes.size()==32+n*8+n*dim*2+40+n*32*4);ob_cuvs_erase(&key3);
+ half_snapshot.seekg(8);assert(ob_cuvs_deserialize(&key3,dim,half_snapshot,true,true)==OB_SUCCESS);
+ assert(std::memcmp(g_ob_cuvs_reg[&key3]->buf_vecs_.data(),exact.data(),exact.size()*sizeof(float))==0);
+ ob_cuvs_erase(&key3);
+ exact[1]=0.1f;assert(!ob_cuvs_lossless_half(exact));exact[1]=70000;assert(!ob_cuvs_lossless_half(exact));
+ exact[1]=1e-9f;assert(!ob_cuvs_lossless_half(exact));exact[1]=std::numeric_limits<float>::infinity();assert(!ob_cuvs_lossless_half(exact));
  ob_cuvs_erase(&key2);assert_clean();
  std::cout<<"PASS adaptor_contract: ID mapping, compact persistence, legacy reload, stale/invalid inputs (MOCK ONLY)\n";
 #endif

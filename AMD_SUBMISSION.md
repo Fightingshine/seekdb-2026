@@ -1,3 +1,19 @@
+# AMD V5 当前交付入口
+
+本分支是 2026-10-29 的组合优化候选。当前设计、复现方式与验证结论见：
+
+- `docs/gpu-vector-index-hipvs-cuvs/contest/COMBINED_V5.md`
+- `docs/gpu-vector-index-hipvs-cuvs/contest/VALIDATION_V5_COMBINED.json`
+
+旧提交 `cebc741ac2ee3c1fc382ee6f3acb72a932c2a67d` 保留为回退点；
+队友来源为 `38d3ad3a43591e45cb6a46eed2b3342b049aa560`。
+未改变固定输入、SQL、外部 FP32 语义、CPU `lib=vsag` 接口或 hipVS SDK。
+本次不操作赛事提测平台，不包含凭据、SSH 信息、输入数据和编译产物。
+
+---
+
+## 之前版本的历史说明（不代表本分支当前参数和成绩）
+
 # AMD 参赛交付：V5 本地候选
 
 > 2026-10-29 第二轮本地迭代：本轮交付分支为 `amd-cagra-opt-v5-iter2`，按参赛者要求提交并推送；正式提测由参赛者自行发起。保留的 SDK 调度优化完成三组 250K 完整 SQL 自测，构建约 1.07×～1.14×，查询约 1.86×～2.06×；新增普通/ASan 检查均为 23/23。详见 `docs/gpu-vector-index-hipvs-cuvs/contest/ITERATION2_REPORT_V5.md`。此前已推送的 `amd-cagra-submit-v5` 和 SHA `138b39a29bc2c5fd0681c211d7be15f0c97e9430` 不变。
