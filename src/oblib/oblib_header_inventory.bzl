@@ -253,6 +253,7 @@ OBLIB_HEADER_TARGETS = {
         "lib/lock/ob_spin_rwlock.h",
         "lib/queue/ob_priority_queue.h",
         "lib/thread/protected_stack_allocator.h",
+        "lib/thread/pthread_stack_retry.h",
     ],
         "deps": [
         ":oblib_concurrency_support",
@@ -1727,6 +1728,7 @@ OBLIB_HEADER_TARGET_FOR_HEADER = {
     "lib/thread/ob_thread_lease.h": ":oblib_foundation_base",
     "lib/thread/ob_thread_name.h": ":oblib_concurrency_primitives",
     "lib/thread/protected_stack_allocator.h": ":oblib_concurrency_runtime_base",
+    "lib/thread/pthread_stack_retry.h": ":oblib_concurrency_runtime_base",
     "lib/thread/thread.h": ":oblib_foundation_runtime",
     "lib/thread/thread_pool.h": ":oblib_foundation_runtime",
     "lib/thread/threads.h": ":oblib_foundation_runtime",

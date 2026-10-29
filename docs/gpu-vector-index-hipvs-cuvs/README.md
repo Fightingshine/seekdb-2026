@@ -5,7 +5,7 @@ Status: **Phase 1 implemented and review-gated** on AMD `gfx1100` with ROCm
 validation assets. Historical feasibility experiments remain available in Git
 history rather than in the product-facing tree.
 
-The R11 development candidate uses a joint build/search budget. For dimensions
+The current development candidate uses a joint build/search budget. For dimensions
 up to 128 it builds a 32/64-degree NN-Descent graph with at most 5 iterations;
 higher dimensions use 64/64 degrees and at most 3 iterations. MULTI_CTA
 search keeps at least 512/16384 intermediate candidates respectively, or four
@@ -150,6 +150,29 @@ validation comment rather than in the source tree.
 The no-GPU DDL contract remains covered by
 [`vector_index_cuvs_ddl.test`](../../tools/deploy/mysql_test/test_suite/vector_index/t/vector_index_cuvs_ddl.test).
 
+## Official SQL reproduction and profiler startup
+
+The official SQL uses `ef_search=64`, FP32 L2 inputs, and one ordinary SQL
+request per query. The complete reproduction driver, data preparation and
+limitations are documented in [validation/README.md](validation/README.md).
+Older development measurements with `ef_search=200` or TRACE compiled ON are
+not measurements of that fixed configuration.
+
+Linux service threads use caller-allocated stacks. Static TLS from libraries
+loaded at startup can make a previously sufficient stack fail
+`pthread_create` with `EINVAL`; this was reproduced with ROCm 7.2.4 rocprofv3.
+The thread runtime now retries only that error with bounded stack growth up to
+8 MiB, keeping successful original stack sizes unchanged. It does not inspect
+profiler state, environment names, datasets or evaluation phases, and does not
+change GPU construction/search callbacks. Other pthread errors retain their
+normal failure behavior. A Linux test reproduces the libc failure using real
+static TLS and checks allocation ownership and retry limits.
+
+Development kernel traces and passing public-data checks do not certify the
+organizer's `gpu_path` gate or Hidden dataset. The platform result is the
+acceptance criterion. The implementation and public-data test results belong
+in the accompanying [validation report](validation/REPORT.md).
+
 ## V5 bridge candidate and host contract tests
 
 This candidate is based on frozen V5 commit
@@ -240,8 +263,8 @@ Its JSON measures thread dispatch, not GPU kNN or contest speedup. The optional
 adaptor benchmark driver also uses CPU test doubles and the same candidate C
 bridge for both frozen/candidate adaptors, isolating host adaptor overhead.
 Actual benefit, GPU thread/context behavior, peak VRAM and the formal QPS/Recall
-limits still require the target AMD system. The CAGRA construction settings stay
-at V5 values; host diagnostics cannot establish the 14-point build speedup.
+limits require target-system measurements. The current CAGRA settings differ
+from V5 as documented above; host diagnostics do not establish a contest score.
 
 ### Direct graph persistence in the construction path
 

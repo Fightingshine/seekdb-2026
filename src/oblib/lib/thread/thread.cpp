@@ -28,6 +28,9 @@
 #include "lib/utility/ob_platform_utils.h"  // Platform compatibility layer
 #include "lib/rc/context.h"
 #include "lib/thread/protected_stack_allocator.h"
+#if !defined(__APPLE__) && !defined(__ANDROID__) && !defined(_WIN32)
+#include "lib/thread/pthread_stack_retry.h"
+#endif
 #include "lib/utility/ob_hang_fatal_error.h"
 #include "lib/signal/ob_signal_struct.h"
 #include "lib/thread_local/ob_tsi_factory.h"
@@ -115,12 +118,22 @@ int Thread::start()
 #elif defined(_WIN32)
       pret = pthread_attr_setstacksize(&attr, stack_size_);
 #else
-      pret = pthread_attr_setstack(&attr, stack_addr_, stack_size_);
+      // Stack setup and bounded EINVAL recovery are performed with creation
+      // below, so static TLS can be accommodated without changing job code.
 #endif
     }
     if (pret == 0) {
       stop_ = false;
+#if !defined(__APPLE__) && !defined(__ANDROID__) && !defined(_WIN32)
+      const int64_t initial_stack_size = stack_size_;
+      pret = create_pthread_with_stack_retry(&pth_, &attr, __th_start, this,
+                                             stack_addr_, stack_size_, g_stack_allocer);
+      if (stack_size_ != initial_stack_size) {
+        LOG_INFO("pthread stack grew after EINVAL", K(initial_stack_size), K_(stack_size), K(pret));
+      }
+#else
       pret = pthread_create(&pth_, &attr, __th_start, this);
+#endif
       if (pret != 0) {
         LOG_ERROR("pthread create failed", K(pret), K(errno));
 #ifdef _WIN32
