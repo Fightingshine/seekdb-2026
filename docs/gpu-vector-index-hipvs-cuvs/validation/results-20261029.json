@@ -1,0 +1,484 @@
+{
+  "summary": {
+    "status": "PASS",
+    "development_only": true,
+    "official_score": null,
+    "official_hidden_available": false,
+    "official_gpu_path_certified": false,
+    "ef_search": 64,
+    "rounds": 3,
+    "queries_per_k": 4096,
+    "paired_fresh_indexes": 12,
+    "audited_single_row_queries": 147968,
+    "datasets": [
+      {
+        "dataset": "sift",
+        "weight": 0.4,
+        "rows": 250000,
+        "dim": 128,
+        "build_speedup": 4.841240068199562,
+        "query_speedup": 8.899819826114026,
+        "worst_recall_delta": -0.00026367187499998224,
+        "versions": {
+          "v5": {
+            "build_first_median_s": 22.814162956550717,
+            "ddl_median_s": 22.751915303990245,
+            "vram_sampled_max_bytes": 1091760128,
+            "observer_hwm_max_bytes": 2612109312,
+            "query": {
+              "10": {
+                "qps_median": 138.02861897877983,
+                "p95_median_ms": 7.927629,
+                "recall_min": 0.9999267578125,
+                "recall_max": 0.9999755859375
+              },
+              "100": {
+                "qps_median": 130.490923209978,
+                "p95_median_ms": 8.41107625,
+                "recall_min": 0.99996826171875,
+                "recall_max": 0.9999755859375
+              }
+            }
+          },
+          "candidate": {
+            "build_first_median_s": 4.7116276025772095,
+            "ddl_median_s": 4.67152095399797,
+            "vram_sampled_max_bytes": 495247360,
+            "observer_hwm_max_bytes": 1677230080,
+            "query": {
+              "10": {
+                "qps_median": 1817.3907751550432,
+                "p95_median_ms": 0.573532,
+                "recall_min": 0.9999267578125,
+                "recall_max": 0.999951171875
+              },
+              "100": {
+                "qps_median": 794.612239226008,
+                "p95_median_ms": 1.3260432500000001,
+                "recall_min": 0.99970703125,
+                "recall_max": 0.99973388671875
+              }
+            }
+          }
+        },
+        "gpu_trace": {
+          "profiler": {
+            "build_kernels": 18,
+            "search_kernels": 8193,
+            "allocator_peak_bytes": 202116752,
+            "allocator_events": 81978,
+            "unknown_allocation_operations": [],
+            "conservative_address_overlaps": 0
+          },
+          "restart_profiler": {
+            "build_kernels": 0,
+            "search_kernels": 8192,
+            "allocator_peak_bytes": 202116752,
+            "allocator_events": 81928,
+            "unknown_allocation_operations": [],
+            "conservative_address_overlaps": 0
+          },
+          "logs": {
+            "snapshot_writes": 1,
+            "snapshot_loads": 1,
+            "cpu_fallback_builds": 0,
+            "pthread_stack_growth": 205,
+            "gpu_build_failures": 0
+          },
+          "shutdown": {
+            "signal": "SIGTERM profiler flush then SIGUSR1 service stop",
+            "profiler_finalized": true,
+            "returncode": -10,
+            "forced_sigkill": false,
+            "service_exit": "signal after profiler finalization"
+          },
+          "restart_shutdown": {
+            "signal": "SIGTERM profiler flush then SIGUSR1 service stop",
+            "profiler_finalized": true,
+            "returncode": 0,
+            "forced_sigkill": false,
+            "service_exit": "normal"
+          }
+        },
+        "cpu_vs_gpu": {
+          "cpu_build_first_s": 83.66540747694671,
+          "candidate_gpu_median_s": 4.7116276025772095,
+          "ratio": 17.75721991083986,
+          "cpu_query": {
+            "10": {
+              "queries": 64,
+              "qps": 2108.3935053131186,
+              "seconds": 0.03035486489534378,
+              "p95_ms": 1.6719012999999978,
+              "recall": 0.9890625,
+              "legal_unique_ids": true,
+              "driver": "PyMySQL; one ordinary SQL request at a time"
+            },
+            "100": {
+              "queries": 64,
+              "qps": 1113.3821244685148,
+              "seconds": 0.057482510805130005,
+              "p95_ms": 0.9428124999999999,
+              "recall": 0.95828125,
+              "legal_unique_ids": true,
+              "driver": "PyMySQL; one ordinary SQL request at a time"
+            }
+          },
+          "measurement": "one fresh CPU run vs median of three fresh GPU runs; no task-owned compilation overlap"
+        }
+      },
+      {
+        "dataset": "nytimes_nonzero",
+        "weight": 0.6,
+        "rows": 250000,
+        "dim": 256,
+        "build_speedup": 4.180374440546172,
+        "query_speedup": 5.218156575451155,
+        "worst_recall_delta": 0.002416992187500022,
+        "versions": {
+          "v5": {
+            "build_first_median_s": 27.398883843794465,
+            "ddl_median_s": 27.345560904592276,
+            "vram_sampled_max_bytes": 1091825664,
+            "observer_hwm_max_bytes": 3788861440,
+            "query": {
+              "10": {
+                "qps_median": 118.79290292713993,
+                "p95_median_ms": 9.136866999999999,
+                "recall_min": 0.9836669921875,
+                "recall_max": 0.9843017578125
+              },
+              "100": {
+                "qps_median": 111.6233161412135,
+                "p95_median_ms": 9.667053750000001,
+                "recall_min": 0.98233642578125,
+                "recall_max": 0.982685546875
+              }
+            }
+          },
+          "candidate": {
+            "build_first_median_s": 6.524858759716153,
+            "ddl_median_s": 6.484955120831728,
+            "vram_sampled_max_bytes": 654663680,
+            "observer_hwm_max_bytes": 2322235392,
+            "query": {
+              "10": {
+                "qps_median": 718.796786923171,
+                "p95_median_ms": 1.42200975,
+                "recall_min": 0.98671875,
+                "recall_max": 0.9869140625
+              },
+              "100": {
+                "qps_median": 494.30926265391116,
+                "p95_median_ms": 2.1082115,
+                "recall_min": 0.99892333984375,
+                "recall_max": 0.99893310546875
+              }
+            }
+          }
+        },
+        "gpu_trace": {
+          "profiler": {
+            "build_kernels": 12,
+            "search_kernels": 8193,
+            "allocator_peak_bytes": 363264144,
+            "allocator_events": 81978,
+            "unknown_allocation_operations": [],
+            "conservative_address_overlaps": 0
+          },
+          "restart_profiler": {
+            "build_kernels": 0,
+            "search_kernels": 8192,
+            "allocator_peak_bytes": 363264144,
+            "allocator_events": 81928,
+            "unknown_allocation_operations": [],
+            "conservative_address_overlaps": 0
+          },
+          "logs": {
+            "snapshot_writes": 1,
+            "snapshot_loads": 1,
+            "cpu_fallback_builds": 0,
+            "pthread_stack_growth": 222,
+            "gpu_build_failures": 0
+          },
+          "shutdown": {
+            "signal": "SIGTERM profiler flush then SIGUSR1 service stop",
+            "profiler_finalized": true,
+            "returncode": -10,
+            "forced_sigkill": false,
+            "service_exit": "signal after profiler finalization"
+          },
+          "restart_shutdown": {
+            "signal": "SIGTERM profiler flush then SIGUSR1 service stop",
+            "profiler_finalized": true,
+            "returncode": -10,
+            "forced_sigkill": false,
+            "service_exit": "signal after profiler finalization"
+          }
+        },
+        "cpu_vs_gpu": {
+          "cpu_build_first_s": 166.55832592397928,
+          "candidate_gpu_median_s": 6.524858759716153,
+          "ratio": 25.52673277041555,
+          "cpu_query": {
+            "10": {
+              "queries": 64,
+              "qps": 1212.235913065794,
+              "seconds": 0.05279500409960747,
+              "p95_ms": 2.541745649999999,
+              "recall": 0.815625,
+              "legal_unique_ids": true,
+              "driver": "PyMySQL; one ordinary SQL request at a time"
+            },
+            "100": {
+              "queries": 64,
+              "qps": 917.8208173603871,
+              "seconds": 0.06973038613796234,
+              "p95_ms": 1.1660854999999999,
+              "recall": 0.67265625,
+              "legal_unique_ids": true,
+              "driver": "PyMySQL; one ordinary SQL request at a time"
+            }
+          },
+          "measurement": "one fresh CPU run vs median of three fresh GPU runs; no task-owned compilation overlap"
+        }
+      }
+    ],
+    "weighted_build_speedup": 4.433143176414056,
+    "weighted_query_speedup": 6.460449702395591,
+    "gpu_search_dispatches": 32770,
+    "paired_round_wall_s_including_load_queries_restarts": {
+      "1": 400.5209711063653,
+      "2": 355.00863624177873,
+      "3": 360.76294259913266
+    },
+    "max_profile_allocation_bytes": 363264144,
+    "allocator_limit_scope": "SDK GPU events; physical memory and official baseline-relative allocator gate not certified",
+    "environment": {
+      "v5": {
+        "CMAKE_BUILD_TYPE": "RelWithDebInfo",
+        "CUVS_BRIDGE_LIB": "/mnt/data/oceanbase-amd/evidence/official-fix-20261029/formal-final-v5/bridge/libseekdb_cuvs_bridge.so",
+        "OB_BUILD_CUVS": "ON",
+        "OB_BUILD_CUVS_TRACE": "OFF",
+        "OB_ENABLE_UNITY": "ON",
+        "OB_USE_LLD": "ON",
+        "actual_cxx_compiler": "/workspace/oceanbase-amd/seekdb/deps/3rd/usr/local/oceanbase/devtools/bin/clang++-17",
+        "actual_cxx_version": "17.0.6"
+      },
+      "candidate": {
+        "CMAKE_BUILD_TYPE": "RelWithDebInfo",
+        "CUVS_BRIDGE_LIB": "/mnt/data/oceanbase-amd/evidence/official-fix-20261029/formal-final-candidate/bridge/libseekdb_cuvs_bridge.so",
+        "OB_BUILD_CUVS": "ON",
+        "OB_BUILD_CUVS_TRACE": "OFF",
+        "OB_ENABLE_UNITY": "ON",
+        "OB_USE_LLD": "ON",
+        "actual_cxx_compiler": "/workspace/oceanbase-amd/seekdb/deps/3rd/usr/local/oceanbase/devtools/bin/clang++-17",
+        "actual_cxx_version": "17.0.6"
+      },
+      "quotas": {
+        "cpu.max": "1600000 100000",
+        "memory.max": "68719476736"
+      },
+      "rocm_version": "7.2.4",
+      "hipvs_commit": "f96a663d0a4441d6f5344bd3ef552b71ae7b370b"
+    },
+    "binaries": {
+      "v5": {
+        "observer": "cb72efb469e03facba9ca2c7be48a2a0c189f4588995c53a516bdad543481f6f",
+        "bridge": "478865db72db6aacd88b8ba54220962d6ddd3450bd1d0599e2d8939b7bc80fee"
+      },
+      "candidate": {
+        "observer": "a2b0c411080493b58c71febf583ec8320a963d76f1b13fd6ab896ad32bafbad1",
+        "bridge": "320963055a49b053754ea43cb21dc8227d8829dbbeb891ecb314182a55d5ebfc"
+      }
+    },
+    "host_tests": "9/9 ASan+UBSan; real Linux TLS regression included",
+    "validation_driver_tests": "2/2",
+    "product_smoke": {
+      "cases": [
+        {
+          "detail": "build=1 serve=1",
+          "name": "cuvs_l2_route",
+          "status": "PASS"
+        },
+        {
+          "detail": "cuvs_markers=0",
+          "name": "vsag_cpu_route",
+          "status": "PASS"
+        },
+        {
+          "detail": "cosine and inner_product rejected",
+          "name": "ddl_non_l2",
+          "status": "PASS"
+        },
+        {
+          "detail": "n=400 serve=0 exact_match=1",
+          "name": "freshness_fallback",
+          "status": "PASS"
+        },
+        {
+          "detail": "n=700 build=1 serve=1",
+          "name": "freshness_rebuild",
+          "status": "PASS"
+        },
+        {
+          "detail": "serve=0 exact_match=1",
+          "name": "filter_fallback",
+          "status": "PASS"
+        },
+        {
+          "detail": "serve=0 exact_match=1 deleted_absent=1",
+          "name": "delete_fallback",
+          "status": "PASS"
+        },
+        {
+          "detail": "trace=1 rows=1000 recall=1.0000",
+          "name": "batch_knn",
+          "status": "PASS"
+        },
+        {
+          "detail": "trace=1 rows=10000 recall=0.9970",
+          "name": "batch_knn_top100",
+          "status": "PASS"
+        },
+        {
+          "detail": "observer opened /dev/dri/renderD128 and /dev/kfd",
+          "name": "gpu_fd",
+          "status": "PASS"
+        },
+        {
+          "detail": "serve=0 exact_match=1 observer_alive=1",
+          "name": "gpu_unavailable_fallback",
+          "status": "PASS"
+        },
+        {
+          "detail": "all observers stopped and ports closed",
+          "name": "cleanup",
+          "status": "PASS"
+        }
+      ],
+      "status": "PASS"
+    },
+    "sql_edges": {
+      "large_finite": {
+        "status": "PASS",
+        "build_s": 1.1476,
+        "before": [
+          "17",
+          "1681",
+          "618",
+          "825",
+          "606",
+          "186",
+          "1677",
+          "1924",
+          "1291",
+          "1287"
+        ],
+        "after": [
+          "17",
+          "1681",
+          "618",
+          "825",
+          "606",
+          "186",
+          "1677",
+          "1924",
+          "1291",
+          "1287"
+        ]
+      },
+      "no_primary": {
+        "status": "PASS",
+        "rows": 250000,
+        "create_s": 5.3805,
+        "first_query_s": 0.0193,
+        "ids": [
+          "17",
+          "57931",
+          "96020",
+          "207721",
+          "158048",
+          "8665",
+          "170682",
+          "249832",
+          "145006",
+          "5206"
+        ],
+        "snapshot_completed_before_create_return": true,
+        "acceptance": "row count, self-query ID, and completed snapshot at CREATE return; no minimum latency assumption"
+      },
+      "mapped_null_vectors": {
+        "status": "PASS",
+        "rows": 2049,
+        "indexed_rows": 1928,
+        "queries": 32,
+        "dim": 129,
+        "recall_before": 1.0,
+        "recall_after": 1.0,
+        "negative_and_large_ids": true
+      }
+    }
+  },
+  "prepared_data": {
+    "datasets": [
+      {
+        "name": "sift",
+        "source": "/mnt/data/oceanbase-amd/data/sift-128-euclidean.hdf5",
+        "rows": 250000,
+        "queries": 4096,
+        "dim": 128,
+        "exclude_zero": false,
+        "role": "public SIFT250K development control",
+        "recall_min": {
+          "10": 0.95,
+          "100": 0.95
+        },
+        "weight": 0.4,
+        "root": "/mnt/data/oceanbase-amd/evidence/official-fix-20261029/prepared/sift",
+        "fp32_decimal_significant_digits": 9,
+        "truth": "FP64 L2; exact tie order by original source row ID",
+        "source_sha256": "dd6f0a6ed6b7ebb8934680f861a33ed01ff33991eaee4fd60914d854a0ca5984",
+        "official_hidden": false,
+        "file_sha256": {
+          "base.npy": "2aea8fcd33e9260aa517f82bff544164bcbd669a7bf2932eccbf91062988b7aa",
+          "ids.npy": "7017ed0e7f437c433282fd1bcc7a7d0bc21d05a19d66009bf944e4e4e73dcc8a",
+          "queries.npy": "b65a5d611e76f39b8d7fda10fe84a082a703dea4881d387a6ecaebdf1722173d",
+          "truth.npy": "a6b4ffe9d1a4f21903766e852b1dc328b5fb087f8c6254f30271b9ae84fad7fc",
+          "base.tsv": "1b689b4ad1bd42f91063e787a149fa14c34858728a9f03043813074f7c1c17bc",
+          "queries-k10.sql": "4e7028227a3ec50b982802e29201b3947473afbc4cdf6110770daa808aa7adc8",
+          "queries-k100.sql": "7a03ffbe8cdbe59ab801aa38fef6d6e95214665f13bbe55450c625c9d8a9d7b0"
+        }
+      },
+      {
+        "name": "nytimes_nonzero",
+        "source": "/mnt/data/oceanbase-amd/data/nytimes-256-angular.hdf5",
+        "rows": 250000,
+        "queries": 4096,
+        "dim": 256,
+        "exclude_zero": true,
+        "role": "public nonzero high-dimensional L2 proxy; not official Hidden",
+        "recall_min": {
+          "10": 0.9,
+          "100": 0.85
+        },
+        "weight": 0.6,
+        "root": "/mnt/data/oceanbase-amd/evidence/official-fix-20261029/prepared/nytimes_nonzero",
+        "fp32_decimal_significant_digits": 9,
+        "truth": "FP64 L2; exact tie order by original source row ID",
+        "source_sha256": "6ad5d2cde6d6a6f21528d541901304ebfd40885d6ce6afae37bccbe278254a93",
+        "official_hidden": false,
+        "file_sha256": {
+          "base.npy": "f6c99029a209de163af3de2ae63db5e4c4438509dcc138b58cca02ffa13c0a3b",
+          "ids.npy": "1a53dda663193e1065dbdeeef15913b40946e7b3fc3bff4c27e09af1b039484c",
+          "queries.npy": "710182ef0e412d141e4843380c7421c3905d6d63e2c42e2a265753478d56764a",
+          "truth.npy": "7a24770a24ea94f88b164a8709cc1da99eedaaf7cdc39ea4c5fc112aecc5603e",
+          "base.tsv": "58cd69f98214ddf028d6b1805b195e3c4fb2ae83d2e1e3aa051e7048032443da",
+          "queries-k10.sql": "e2407f258b089e96f94a0e4f609f4057b1c352501b3e5db622e602c7969040e4",
+          "queries-k100.sql": "3d7842d98c0b67aba759474c49473bdc0b62677463949a9e8d3ac0ea2b4dcd1f"
+        }
+      }
+    ],
+    "official_hidden_available": false
+  }
+}
