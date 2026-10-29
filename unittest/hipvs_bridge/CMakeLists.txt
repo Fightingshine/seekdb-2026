@@ -58,6 +58,17 @@ if(Python3_FOUND AND NOT BRIDGE_TEST_LEGACY_ABI)
     target_link_libraries(${target} PRIVATE Threads::Threads)
   endforeach()
   target_compile_definitions(hipvs_adaptor_host_tests PRIVATE __HIP_PLATFORM_AMD__ OB_BUILD_CUVS)
+  foreach(component batch plan)
+    set(DDL_SANITIZER_ARGS)
+    if(BRIDGE_TEST_SANITIZERS)
+      list(APPEND DDL_SANITIZER_ARGS --sanitizers)
+    endif()
+    add_test(NAME hipvs_ddl_${component}_host_tests
+      COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/test_ddl_${component}.py
+        --cxx ${CMAKE_CXX_COMPILER} --build-dir ${CMAKE_CURRENT_BINARY_DIR}
+        ${DDL_SANITIZER_ARGS})
+    set_tests_properties(hipvs_ddl_${component}_host_tests PROPERTIES TIMEOUT 60)
+  endforeach()
 endif()
 
 add_executable(hipvs_worker_host_tests test_worker.cpp)
