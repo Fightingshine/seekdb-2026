@@ -1,7 +1,11 @@
 /* seekdb <-> hipVS: FP32/L2, V5 graph/search parameters unchanged.
  * Only an index's workspace is reused. No vectors, graph or answers are shared
  * between indexes/runs. The default resource stream intentionally matches V5. */
+#ifndef _GNU_SOURCE
+#define _GNU_SOURCE
+#endif
 #include "seekdb_cuvs_bridge.h"
+#include <dlfcn.h>
 #include <cuvs/core/c_api.h>
 #include <cuvs/neighbors/cagra.h>
 #include <dlpack/dlpack.h>
@@ -135,6 +139,59 @@ static int sk_leave(sk_cuvs_index *h, int previous, int rc)
   return rc;
 }
 
+/* NN-descent has short host OpenMP regions between GPU kernels. CPU-quota
+ * containers may expose the host's 128 CPUs. Bound the current SDK task's ICV
+ * only, then restore it; do not change process environment or VSAG settings.
+ * seekdb exports its own omp_* names, so ELF-global lookup can target the wrong
+ * runtime. Prefer the SDK's already-loaded libomp, without loading a new one. */
+#if defined(__GNUC__)
+#ifdef __cplusplus
+extern "C" {
+#endif
+extern int omp_get_max_threads(void) __attribute__((weak));
+extern void omp_set_num_threads(int) __attribute__((weak));
+#ifdef __cplusplus
+}
+#endif
+#endif
+
+typedef struct {
+  void *runtime;
+  int (*get_threads)(void);
+  void (*set_threads)(int);
+  int previous;
+} sk_omp_scope;
+
+static sk_omp_scope sk_omp_begin(void)
+{
+  sk_omp_scope scope = {NULL, NULL, NULL, 0};
+  scope.runtime = dlopen("libomp.so", RTLD_LAZY | RTLD_LOCAL | RTLD_NOLOAD);
+  if (scope.runtime) {
+    scope.get_threads = (int (*)(void))dlsym(scope.runtime, "omp_get_max_threads");
+    scope.set_threads = (void (*)(int))dlsym(scope.runtime, "omp_set_num_threads");
+  }
+#if defined(__GNUC__)
+  else {
+    scope.get_threads = omp_get_max_threads;
+    scope.set_threads = omp_set_num_threads;
+  }
+#endif
+  if (scope.get_threads && scope.set_threads) {
+    int previous = scope.get_threads();
+    if (previous > 12) {
+      scope.set_threads(12);
+      scope.previous = previous;
+    }
+  }
+  return scope;
+}
+
+static void sk_omp_end(sk_omp_scope *scope)
+{
+  if (scope->previous > 0) scope->set_threads(scope->previous);
+  if (scope->runtime) dlclose(scope->runtime);
+}
+
 static int sk_reserve(sk_cuvs_index *h, void **buffer, size_t *capacity, size_t bytes)
 {
   void *replacement = NULL;
@@ -156,8 +213,11 @@ void *seekdb_cuvs_build(const float *base, long n, long dim)
   sk_cuvs_index *h = NULL;
   if (!base || !(h = sk_create(n, dim))) return NULL;
   sk_tensor(&dataset, (void *)base, shape, kDLCPU, 0, kDLFloat);
-  if (cuvsCagraBuild(h->res, h->ip, &dataset, h->idx) != CUVS_SUCCESS ||
-      cuvsStreamSync(h->res) != CUVS_SUCCESS) {
+  sk_omp_scope omp_scope = sk_omp_begin();
+  int built = cuvsCagraBuild(h->res, h->ip, &dataset, h->idx) == CUVS_SUCCESS &&
+      cuvsStreamSync(h->res) == CUVS_SUCCESS;
+  sk_omp_end(&omp_scope);
+  if (!built) {
     sk_error("build", 1);
     sk_destroy(h);
     return NULL;

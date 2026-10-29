@@ -1,9 +1,11 @@
 # AMD 参赛交付：V5 本地候选
 
-本目录在 V5 冻结 SHA `634888d9b037153fa143d2c913ba4b25503e1d62` 上开发，分支为 `amd-cagra-submit-v5`。
+> 2026-10-29 第二轮本地迭代：本轮交付分支为 `amd-cagra-opt-v5-iter2`，按参赛者要求提交并推送；正式提测由参赛者自行发起。保留的 SDK 调度优化完成三组 250K 完整 SQL 自测，构建约 1.07×～1.14×，查询约 1.86×～2.06×；新增普通/ASan 检查均为 23/23。详见 `docs/gpu-vector-index-hipvs-cuvs/contest/ITERATION2_REPORT_V5.md`。此前已推送的 `amd-cagra-submit-v5` 和 SHA `138b39a29bc2c5fd0681c211d7be15f0c97e9430` 不变。
+
+本目录在 V5 冻结 SHA `634888d9b037153fa143d2c913ba4b25503e1d62` 上开发；本轮交付分支为 `amd-cagra-opt-v5-iter2`，父版本来自 `amd-cagra-submit-v5`。
 旧分支 `amd-cagra-submit` 的 V1 提交不是本次交付，不得拿其 SHA 提测。
 
-## 当前状态（2026-10-29）
+## 父版本验证记录（2026-10-29 凌晨，138b39a）
 
 - V5 适配、同步工作线程复用、GPU 查询缓冲复用和紧凑快照实现已完成；质量参数保持 V5 不变。
 - 本地普通契约检查 18/18、ASan/UBSan 检查 18/18 通过。
@@ -58,7 +60,7 @@ python3 tools/hipvs_bridge/tests/validate_gpu.py \
 ## 提测前清单
 
 1. 使用私有 GitHub 仓库；将候选提交到独立 V5 分支，确认待提测 commit 是冻结基线的后代。
-2. 保留旧分支，不强推覆盖；本次分支名称是 `amd-cagra-submit-v5`。
+2. 保留旧分支，不强推覆盖；本轮分支名称是 `amd-cagra-opt-v5-iter2`，保留原 `amd-cagra-submit-v5` 不变。
 3. 用官方固定命令完成真实源码编译，检查生成 `build_release/src/observer/seekdb` 和 bridge 动态库。
 4. 本次已完成实际 GPU、快照重载、SQL/CPU 功能回归；构建加速尚未实现，按报告如实判断是否提测。
 5. 在赛事平台填入仓库地址、实际分支与完整 SHA，核对评测回传 SHA。

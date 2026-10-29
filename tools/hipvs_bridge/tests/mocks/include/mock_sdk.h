@@ -56,7 +56,9 @@ cudaError_t cudaMemcpy(void *,const void *,size_t,int);
 cudaError_t cudaMemset(void *,int,size_t);
 cudaError_t cudaMemsetAsync(void *,int,size_t,cudaStream_t);
 typedef struct { long resources,indexes,index_params,search_params,views,buffers;
-  long allocs,builds,searches,imports,syncs; size_t last_itopk; } mock_stats_t;
+  long allocs,builds,searches,imports,syncs; size_t last_itopk; int last_build_omp_threads; } mock_stats_t;
+int omp_get_max_threads(void);
+void omp_set_num_threads(int);
 mock_stats_t mock_stats(void);
 void mock_fail_once(const char *operation);
 #ifdef __cplusplus

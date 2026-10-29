@@ -18,12 +18,20 @@ mock_stats_t stats{};
 std::map<void *,size_t> allocations;
 std::string fault;
 thread_local int device=0;
+thread_local int omp_threads=128;
 thread_local cudaStream_t initialized_on=nullptr;
 bool fail(const char *operation) { if(fault==operation){fault.clear();return true;}return false; }
 void release_view(DLManagedTensor *t) { std::lock_guard<std::recursive_mutex> g(mutex);
   delete[] t->dl_tensor.shape; t->dl_tensor.shape=nullptr; t->deleter=nullptr; --stats.views; }
 }
 extern "C" {
+#ifdef MOCK_OMP_DSO_FIXTURE
+int fixture_omp_threads(void);
+#endif
+#ifndef MOCK_NO_OMP
+int omp_get_max_threads(void) { return omp_threads; }
+void omp_set_num_threads(int value) { assert(value>0); omp_threads=value; }
+#endif
 mock_stats_t mock_stats(void) { std::lock_guard<std::recursive_mutex> g(mutex); return stats; }
 void mock_fail_once(const char *op) { std::lock_guard<std::recursive_mutex> g(mutex); fault=op; }
 const char *cuvsGetLastErrorText(void) { return "mock fault injection (not a GPU result)"; }
@@ -53,7 +61,13 @@ cuvsError_t cuvsCagraIndexCreate(cuvsCagraIndex_t *p) { std::lock_guard<std::rec
 cuvsError_t cuvsCagraIndexDestroy(cuvsCagraIndex_t p) { std::lock_guard<std::recursive_mutex> g(mutex);
  delete p;--stats.indexes;return CUVS_SUCCESS; }
 cuvsError_t cuvsCagraBuild(cuvsResources_t,cuvsCagraIndexParams_t p,DLManagedTensor *b,cuvsCagraIndex_t x) {
- std::lock_guard<std::recursive_mutex> g(mutex);if(fail("build"))return CUVS_ERROR;
+ std::lock_guard<std::recursive_mutex> g(mutex);
+#ifdef MOCK_OMP_DSO_FIXTURE
+ stats.last_build_omp_threads=fixture_omp_threads();
+#else
+ stats.last_build_omp_threads=omp_threads;
+#endif
+ if(fail("build"))return CUVS_ERROR;
  assert(p->build_algo==NN_DESCENT&&p->graph_degree==128&&p->intermediate_graph_degree==256&&p->nn_descent_niter==100);
  assert(b->dl_tensor.device.device_type==kDLCPU&&b->dl_tensor.dtype.bits==32);
  x->n=b->dl_tensor.shape[0];x->dim=b->dl_tensor.shape[1];x->degree=p->graph_degree;

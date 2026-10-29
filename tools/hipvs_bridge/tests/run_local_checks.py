@@ -34,6 +34,9 @@ def main():
               "sanitizers": "address,undefined" if args.sanitize else "none",
               "leak_sanitizer_disabled": args.no_leak_checks}
     def run(name, command, timeout=120):
+        if name in {"bridge-contract-compile", "bridge-no-omp-compile",
+                    "legacy-persistence-compile", "adaptor-gpu-compile"}:
+            command = [*command, "-ldl"]
         log_path = out / (name + ".log")
         # Bound failing-process output too (some WSL sanitizer failures loop).
         def limit_output():
@@ -104,6 +107,20 @@ def main():
         run("bridge-contract-compile", [cxx, *flags, "-Wno-misleading-indentation", *include,
                 TESTS / "bridge_contract.cpp", mock, out / "bridge.o", "-o", out / "bridge_contract"])
         run("bridge-contract", [out / "bridge_contract", out])
+        run("bridge-no-omp-compile", [cxx, *flags, "-Wno-misleading-indentation",
+                "-DMOCK_NO_OMP", *include, TESTS / "omp_optional_contract.cpp", mock,
+                out / "bridge.o", "-o", out / "bridge_no_omp"])
+        run("bridge-no-omp-contract", [out / "bridge_no_omp"])
+        shared_flags = [v for v in flags if v not in {"-fno-pie", "-no-pie"}]
+        run("omp-runtime-fixture-compile", [cxx, *shared_flags, "-shared", "-fPIC",
+                TESTS / "omp_runtime_fixture.cpp", "-Wl,-soname,libomp.so",
+                "-o", out / "libomp.so"])
+        run("omp-interposition-compile", [cxx, *flags, "-Wno-misleading-indentation",
+                "-DMOCK_OMP_DSO_FIXTURE", "-rdynamic", *include,
+                TESTS / "omp_interposition_contract.cpp", mock, out / "bridge.o",
+                "-L" + str(out), "-Wl,-rpath," + str(out), "-lomp", "-ldl",
+                "-o", out / "omp_interposition"])
+        run("omp-interposition-contract", [out / "omp_interposition"])
         run("legacy-persistence-compile", [cxx, *flags, "-Wno-misleading-indentation", *include,
                 ROOT / "tools/hipvs_bridge/test_persistence.cpp", mock, out / "bridge.o",
                 "-o", out / "legacy_persistence"])

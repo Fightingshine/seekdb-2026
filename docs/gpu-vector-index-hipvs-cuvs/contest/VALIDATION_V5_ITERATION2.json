@@ -1,0 +1,377 @@
+{
+  "date_beijing": "2026-10-29",
+  "scope": "developer_public_SIFT_and_synthetic_not_official_score",
+  "baseline": "634888d9b037153fa143d2c913ba4b25503e1d62",
+  "parent_commit": "138b39a29bc2c5fd0681c211d7be15f0c97e9430",
+  "local_branch": "amd-cagra-opt-v5-iter2",
+  "official_submitted": false,
+  "implementation": "Only current-task OpenMP budget in already-loaded SDK libomp, restored on all C-API exit paths; FP32, NN_DESCENT/100, graph128/intermediate256 and search budget unchanged",
+  "local_checks": {
+    "normal": {
+      "state": "passed",
+      "checks": 23,
+      "leak_sanitizer_disabled": false
+    },
+    "address_undefined": {
+      "state": "passed",
+      "checks": 23,
+      "leak_sanitizer_disabled": false
+    }
+  },
+  "datasets": {
+    "public-sift128": {
+      "dim": 128,
+      "n": 250000,
+      "nq": 4096,
+      "kind": "public_SIFT_first250K_first4096_not_official_frozen_subset",
+      "input_sha256": "fc9bf0ddbd9e5e810dd35cf1edeec6edbad10c50206321a04d7f77fb9219c28c",
+      "query_sha256": "fb5b67515be0378ca691e11ab68c18100e19b9902e6f78b1f6b6e543d074ae04",
+      "order": [
+        "baseline",
+        "candidate"
+      ],
+      "build_ratio": 1.0732317187080298,
+      "query_ratio_geomean": 2.0571218269642633,
+      "quality_checks": [
+        {
+          "k": 10,
+          "relative_gate": true,
+          "absolute_gate_on_this_data": true,
+          "minimum": 0.95
+        },
+        {
+          "k": 100,
+          "relative_gate": true,
+          "absolute_gate_on_this_data": true,
+          "minimum": 0.95
+        }
+      ],
+      "query_regression_gate_on_this_data": true,
+      "sampled_vram_ratio": 1.000005578831681,
+      "cases": {
+        "baseline": {
+          "state": "passed",
+          "build_plus_first_query_seconds": 46.18335903249681,
+          "queries": [
+            {
+              "k": 10,
+              "qps": 137.3873415214657,
+              "seconds": 29.813518149778247,
+              "recall": 0.9999267578125,
+              "ids_valid_unique": true
+            },
+            {
+              "k": 100,
+              "qps": 129.8681233888479,
+              "seconds": 31.53968728519976,
+              "recall": 0.9999755859375,
+              "ids_valid_unique": true
+            }
+          ],
+          "reload_recall_before": 1.0,
+          "reload_recall_after": 1.0,
+          "resources": {
+            "host_sampled_peak_bytes": 59033047040,
+            "vram_sampled_peak_bytes": 734203904,
+            "samples": 1163
+          }
+        },
+        "candidate": {
+          "state": "passed",
+          "build_plus_first_query_seconds": 43.03204818442464,
+          "queries": [
+            {
+              "k": 10,
+              "qps": 301.5764183691434,
+              "seconds": 13.581963809207082,
+              "recall": 0.9999267578125,
+              "ids_valid_unique": true
+            },
+            {
+              "k": 100,
+              "qps": 250.36402812859453,
+              "seconds": 16.360177740454674,
+              "recall": 0.99996826171875,
+              "ids_valid_unique": true
+            }
+          ],
+          "reload_recall_before": 1.0,
+          "reload_recall_after": 1.0,
+          "resources": {
+            "host_sampled_peak_bytes": 59031732224,
+            "vram_sampled_peak_bytes": 734208000,
+            "samples": 814
+          }
+        }
+      }
+    },
+    "synthetic256": {
+      "dim": 256,
+      "n": 250000,
+      "nq": 4096,
+      "kind": "fixed_seed_standard_normal_FP32_synthetic",
+      "input_sha256": "fc173550d218314896f8504dfe341bde79980af1dcb31631fff4e7db7fdeb45b",
+      "query_sha256": "096be9cfaedefbe069a5e924675466860b27f4ba2dec8c9d638ea6d3e12d7c0d",
+      "order": [
+        "candidate",
+        "baseline"
+      ],
+      "build_ratio": 1.1413973116714389,
+      "query_ratio_geomean": 1.85799688456473,
+      "quality_checks": [
+        {
+          "k": 10,
+          "relative_gate": true,
+          "absolute_gate_on_this_data": true,
+          "minimum": 0.9
+        },
+        {
+          "k": 100,
+          "relative_gate": true,
+          "absolute_gate_on_this_data": true,
+          "minimum": 0.85
+        }
+      ],
+      "query_regression_gate_on_this_data": true,
+      "sampled_vram_ratio": 0.9999667534243973,
+      "cases": {
+        "candidate": {
+          "state": "passed",
+          "build_plus_first_query_seconds": 43.440657490864396,
+          "queries": [
+            {
+              "k": 10,
+              "qps": 241.8011256213777,
+              "seconds": 16.93954066373408,
+              "recall": 0.9503417968750001,
+              "ids_valid_unique": true
+            },
+            {
+              "k": 100,
+              "qps": 212.15443176846932,
+              "seconds": 19.30669072456658,
+              "recall": 0.8990405273437501,
+              "ids_valid_unique": true
+            }
+          ],
+          "reload_recall_before": 0.90625,
+          "reload_recall_after": 0.90625,
+          "resources": {
+            "host_sampled_peak_bytes": 59034316800,
+            "vram_sampled_peak_bytes": 862375936,
+            "samples": 943
+          }
+        },
+        "baseline": {
+          "state": "passed",
+          "build_plus_first_query_seconds": 49.583049677312374,
+          "queries": [
+            {
+              "k": 10,
+              "qps": 124.29413338309558,
+              "seconds": 32.954089533537626,
+              "recall": 0.9509277343750001,
+              "ids_valid_unique": true
+            },
+            {
+              "k": 100,
+              "qps": 119.55557513520624,
+              "seconds": 34.26021743752062,
+              "recall": 0.89853759765625,
+              "ids_valid_unique": true
+            }
+          ],
+          "reload_recall_before": 0.893125,
+          "reload_recall_after": 0.893125,
+          "resources": {
+            "host_sampled_peak_bytes": 59034099712,
+            "vram_sampled_peak_bytes": 862404608,
+            "samples": 1308
+          }
+        }
+      }
+    },
+    "synthetic128": {
+      "dim": 128,
+      "n": 250000,
+      "nq": 4096,
+      "kind": "fixed_seed_standard_normal_FP32_synthetic",
+      "input_sha256": "77f7c943fbdaec4fd5d0b3fe63fb03c2fcf7dfff8c573879253942e17a85f12b",
+      "query_sha256": "db37b41abebc55492a7731496e349e407644211723329fc510c3f785d54a8993",
+      "order": [
+        "baseline",
+        "candidate"
+      ],
+      "build_ratio": 1.1328938597119966,
+      "query_ratio_geomean": 1.9788842219669547,
+      "quality_checks": [
+        {
+          "k": 10,
+          "relative_gate": true,
+          "absolute_gate_on_this_data": true,
+          "minimum": 0.95
+        },
+        {
+          "k": 100,
+          "relative_gate": true,
+          "absolute_gate_on_this_data": true,
+          "minimum": 0.95
+        }
+      ],
+      "query_regression_gate_on_this_data": true,
+      "sampled_vram_ratio": 1.0000167364950432,
+      "cases": {
+        "baseline": {
+          "state": "passed",
+          "build_plus_first_query_seconds": 46.011870658025146,
+          "queries": [
+            {
+              "k": 10,
+              "qps": 131.981643116711,
+              "seconds": 31.034618930891156,
+              "recall": 0.9903076171875,
+              "ids_valid_unique": true
+            },
+            {
+              "k": 100,
+              "qps": 124.3412758617398,
+              "seconds": 32.94159539230168,
+              "recall": 0.9664233398437501,
+              "ids_valid_unique": true
+            }
+          ],
+          "reload_recall_before": 0.971875,
+          "reload_recall_after": 0.971875,
+          "resources": {
+            "host_sampled_peak_bytes": 59034206208,
+            "vram_sampled_peak_bytes": 734203904,
+            "samples": 1205
+          }
+        },
+        "candidate": {
+          "state": "passed",
+          "build_plus_first_query_seconds": 40.614458506926894,
+          "queries": [
+            {
+              "k": 10,
+              "qps": 274.18856628206817,
+              "seconds": 14.938624376431108,
+              "recall": 0.9900146484375001,
+              "ids_valid_unique": true
+            },
+            {
+              "k": 100,
+              "qps": 234.37985493431324,
+              "seconds": 17.47590466402471,
+              "recall": 0.9661694335937501,
+              "ids_valid_unique": true
+            }
+          ],
+          "reload_recall_before": 0.96875,
+          "reload_recall_after": 0.96875,
+          "resources": {
+            "host_sampled_peak_bytes": 59031187456,
+            "vram_sampled_peak_bytes": 734216192,
+            "samples": 844
+          }
+        }
+      }
+    }
+  },
+  "SIFT_build_repeat": {
+    "order": [
+      "candidate",
+      "baseline"
+    ],
+    "baseline_seconds": 46.43211897648871,
+    "candidate_seconds": 42.22837436571717,
+    "ratio": 1.0995478673738461
+  },
+  "GPU_profiler": {
+    "scope": "real_bridge_not_full_SQL",
+    "profiles": [
+      {
+        "scope": "real_bridge_not_full_SQL_profiler",
+        "phase": "write",
+        "dispatches": 550,
+        "NN_descent_local_join_dispatches": 100,
+        "CAGRA_search_dispatches": 1,
+        "state": "passed"
+      },
+      {
+        "scope": "real_bridge_not_full_SQL_profiler",
+        "phase": "read",
+        "dispatches": 11,
+        "NN_descent_local_join_dispatches": 0,
+        "CAGRA_search_dispatches": 1,
+        "state": "passed"
+      }
+    ]
+  },
+  "full_SQL_profiler": {
+    "state": "not_completed",
+    "reason": "Earlier launch profiling aborted during ObTimer::init before SQL readiness. No repeated launch; container has ptrace_scope=1 without CAP_SYS_PTRACE."
+  },
+  "SQL_CPU_DML_smoke": {
+    "state": "passed",
+    "cases": {
+      "baseline": {
+        "state": "passed",
+        "snapshot_serialized": true,
+        "snapshot_deserialized": true,
+        "static_fallback_before_restart": false,
+        "static_fallback_after_restart": false,
+        "delete_filters_stale_id": true,
+        "insert_visible": true,
+        "DML_may_use_CPU_fallback": "allowed_for_this_functionality_check_not_scored_static_GPU_phase"
+      },
+      "candidate": {
+        "state": "passed",
+        "snapshot_serialized": true,
+        "snapshot_deserialized": true,
+        "static_fallback_before_restart": false,
+        "static_fallback_after_restart": false,
+        "delete_filters_stale_id": true,
+        "insert_visible": true,
+        "DML_may_use_CPU_fallback": "allowed_for_this_functionality_check_not_scored_static_GPU_phase"
+      }
+    }
+  },
+  "production_sha256_LF": {
+    "tools/hipvs_bridge/seekdb_cuvs_bridge.c": "6c5230f25f49b891b4b82e09996f2aaf453296dbecb25443b9f577470f825155",
+    "tools/hipvs_bridge/build.sh": "f12c65b1fd08788a712f31355fae1f4288dddc4e10d521177fb59ab6c483c340",
+    "src/oblib/lib/vector/ob_vsag_adaptor.cpp": "0614d92181e0e1af3f0ab26e0bc3ab45bf85c52531c1b916939f7f1514474f52",
+    "src/oblib/lib/vector/cuvs_worker.h": "9bd96267d52a1726b02697a56a3023b275aeae85048ec6879031a4f7b65c1883",
+    "src/observer/CMakeLists.txt": "77d58fb667176a4b39f785c7ca7e99ef94f8820f33ffc8718efbce74007e0ff6"
+  },
+  "public_dataset_source": {
+    "repository": "fzliu/sift1m",
+    "mirror": "hf-mirror.com",
+    "archive_sha256": "92f1270c5e3a0cb46b89983e72b0511e4df065c31a9fa0276d8c9b1fca5bc81a",
+    "subset": "first 250000 FP32 rows and first 4096 queries",
+    "official_frozen_subset": false
+  },
+  "closing_backup": {
+    "source_and_patch_saved_locally": true,
+    "three_full_SQL_result_JSONs_saved_locally": true,
+    "final_repeat_and_CPU_DML_result_JSONs_saved_locally": true,
+    "final_GPU_profiler_summary_saved_locally": true,
+    "earlier_full_SQL_logs_archived_and_verified_locally": true,
+    "final_bridge_binary_downloaded": false,
+    "final_raw_profiler_CSVs_downloaded": false,
+    "last_network_check_beijing": "2026-10-29 03:12",
+    "SSH_connection": "refused",
+    "reason": "not_confirmed"
+  },
+  "validation_git_state_snapshot": {
+    "phase": "at_validation_end_before_user_requested_publication",
+    "git_committed": false,
+    "git_pushed": false
+  },
+  "publication_request": {
+    "intent": "user_requested_commit_and_push",
+    "target_branch": "amd-cagra-opt-v5-iter2",
+    "commit_identity_source": "Git log and verified remote branch ref",
+    "official_submission_by_assistant": false
+  }
+}

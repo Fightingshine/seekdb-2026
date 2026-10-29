@@ -20,10 +20,26 @@ int main(int argc,char **argv) {
  std::vector<unsigned> ids(4096);std::vector<float> dist(4096);
  assert(!seekdb_cuvs_build(nullptr,n,dim));assert(!seekdb_cuvs_build(base.data(),0,dim));
  assert(!seekdb_cuvs_build(base.data(),n,-1));assert(!seekdb_cuvs_build(base.data(),LONG_MAX,dim));
+ omp_set_num_threads(64);
  for(auto stage:{"device","resources","stream","index_params","search_params","index","build","sync"}){
-  mock_fail_once(stage);assert(!seekdb_cuvs_build(base.data(),n,dim));clean();
+  mock_fail_once(stage);assert(!seekdb_cuvs_build(base.data(),n,dim));
+  assert(omp_get_max_threads()==64);clean();
  }
+ for(int threads:{1,4,12,64,128}) {
+  omp_set_num_threads(threads);
+  void *limited=seekdb_cuvs_build(base.data(),n,dim);assert(limited);
+  assert(mock_stats().last_build_omp_threads>0);
+  assert(mock_stats().last_build_omp_threads<=std::min(threads,12));
+  assert(omp_get_max_threads()==threads);
+  seekdb_cuvs_free(limited);clean();
+ }
+ omp_set_num_threads(64);
+ std::thread isolated([&] {
+  omp_set_num_threads(4);void *local=seekdb_cuvs_build(base.data(),n,dim);assert(local);
+  assert(omp_get_max_threads()==4);seekdb_cuvs_free(local);
+ });isolated.join();assert(omp_get_max_threads()==64);clean();
  void *h=seekdb_cuvs_build(base.data(),n,dim);assert(h);
+ assert(mock_stats().last_build_omp_threads<=12&&omp_get_max_threads()==64);
  auto check=[&](long row,long k,long nq){assert(seekdb_cuvs_search(h,base.data()+row*dim,nq,k,ids.data(),dist.data())==0);
   assert(ids[0]==(unsigned)row&&dist[0]==0);for(long q=0;q<nq;++q){for(long j=0;j<k;++j){assert(ids[q*k+j]<(unsigned)n);assert(std::isfinite(dist[q*k+j]));for(long l=0;l<j;++l)assert(ids[q*k+j]!=ids[q*k+l]);}}};
  check(0,10,1);auto first=mock_stats();for(int i=0;i<8;++i)check(300,10,1);
@@ -66,5 +82,5 @@ int main(int argc,char **argv) {
   assert(!seekdb_cuvs_deserialize_graph(compact.c_str(),base.data(),n,dim));
  }
  seekdb_cuvs_free(h);seekdb_cuvs_free(nullptr);clean();
- std::cout<<"PASS bridge_contract: workspace, shapes, faults, IDs, concurrency, device, native/compact snapshots (MOCK ONLY)\n";
+ std::cout<<"PASS bridge_contract: scoped OpenMP/restoration/TLS, workspace, shapes, faults, IDs, concurrency, device, native/compact snapshots (MOCK ONLY)\n";
 }
