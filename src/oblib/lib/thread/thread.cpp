@@ -17,6 +17,7 @@
 #define USING_LOG_PREFIX LIB
 
 #include "thread.h"
+#include <cerrno>
 #ifdef _WIN32
 #include <windows.h>
 #ifdef ERROR
@@ -121,6 +122,35 @@ int Thread::start()
     if (pret == 0) {
       stop_ = false;
       pret = pthread_create(&pth_, &attr, __th_start, this);
+#if !defined(__APPLE__) && !defined(__ANDROID__) && !defined(_WIN32)
+      // Loaded libraries can grow glibc's static TLS beyond the small protected
+      // stack (e.g. instrumentation runtimes). A successful setstack does not
+      // guarantee pthread_create can fit the TLS/TCB. Only EINVAL is retried;
+      // no child exists on failure, so its old stack can safely be replaced.
+      const int64_t max_retry_stack_size = 8L << 20;
+      while (pret == EINVAL && stack_size_ < max_retry_stack_size) {
+        const int64_t next_size = stack_size_ <= max_retry_stack_size / 2
+                                   ? stack_size_ * 2 : max_retry_stack_size;
+        void *next_stack = g_stack_allocer.alloc(next_size);
+        if (next_stack == nullptr) {
+          pret = ENOMEM;
+          break;
+        }
+        const int stack_ret = pthread_attr_setstack(&attr, next_stack, next_size);
+        if (stack_ret != 0) {
+          g_stack_allocer.dealloc(next_stack);
+          pret = stack_ret;
+          break;
+        }
+        void *old_stack = stack_addr_;
+        const int64_t old_size = stack_size_;
+        stack_addr_ = next_stack;
+        stack_size_ = next_size;
+        g_stack_allocer.dealloc(old_stack);
+        LOG_INFO("retry pthread creation with a larger protected stack", K(old_size), K(next_size));
+        pret = pthread_create(&pth_, &attr, __th_start, this);
+      }
+#endif
       if (pret != 0) {
         LOG_ERROR("pthread create failed", K(pret), K(errno));
 #ifdef _WIN32

@@ -1,9 +1,9 @@
 # AMD V5 当前交付入口
 
-本分支是 2026-10-29 的组合优化候选。当前设计、复现方式与验证结论见：
+本分支是 2026-10-29 的组合优化第二轮候选，新增受保护线程栈兼容修复，完整 SQL GPU profiler 已在开发环境跑通。当前设计、复现方式与验证结论见：
 
-- `docs/gpu-vector-index-hipvs-cuvs/contest/COMBINED_V5.md`
-- `docs/gpu-vector-index-hipvs-cuvs/contest/VALIDATION_V5_COMBINED.json`
+- `docs/gpu-vector-index-hipvs-cuvs/contest/COMBINED_ITERATION2_V5.md`
+- `docs/gpu-vector-index-hipvs-cuvs/contest/VALIDATION_V5_COMBINED_ITER2.json`
 
 旧提交 `cebc741ac2ee3c1fc382ee6f3acb72a932c2a67d` 保留为回退点；
 队友来源为 `38d3ad3a43591e45cb6a46eed2b3342b049aa560`。

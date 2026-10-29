@@ -153,6 +153,11 @@ def main():
             if args.sanitize:
                 command += ["--sanitizers"]
             run("ddl-" + component + "-contract", command)
+        thread_command = [sys.executable, ROOT / "unittest/hipvs_bridge/test_thread_stack_growth.py",
+                          "--repo", ROOT, "--build-dir", out]
+        if args.sanitize:
+            thread_command += ["--sanitizers"]
+        run("thread-stack-growth-contract", thread_command)
         report["state"] = "passed"
     except Exception as exc:
         report["state"] = "failed"

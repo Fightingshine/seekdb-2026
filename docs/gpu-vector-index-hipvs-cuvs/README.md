@@ -1,10 +1,11 @@
 # hipVS/cuVS GPU vector backend
 
-## 当前参赛版本：2026-10-29 组合优化
+## 当前参赛版本：2026-10-29 组合优化第二轮
 
 当前分支在 V5 冻结基线上组合线程/显存复用、DDL 批量输入、窄条件消除排序、
 仅限稠密 L2 GPU 新建索引的并发辅助表、图快照直写和严格无损的 FP16 存储。
-完整说明和验证边界见 `contest/COMBINED_V5.md`，以该文档为当前版本入口。
+当前版本与验证边界见 `contest/COMBINED_ITERATION2_V5.md`；完整 SQL GPU profiler 的128/256维建图、搜索和重载已在开发环境通过。
+`contest/COMBINED_V5.md` 保留上一轮的历史记录。
 以下 Phase 1 部分是历史接入说明；通用构建示例不能替代赛事固定的 CMake 命令。
 
 
