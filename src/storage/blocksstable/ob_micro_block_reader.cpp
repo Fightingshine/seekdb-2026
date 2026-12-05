@@ -848,9 +848,9 @@ int ObMicroBlockReader::get_rows(
   } else {
     const int64_t trans_col_idx = header_->rowkey_column_count_ > 0 ? read_info_->get_schema_rowkey_count() : INT32_MIN;
     const ObColumnIndexArray &cols_index = read_info_->get_columns_index();
-    // A filter usually needs only one or two of the scan's projected columns.
-    // Keep the sequential cluster decoder for wider output projections.
-    const bool narrow_projection = cols_projector.count() <= 2 &&
+    // Decode small filter projections directly. The sequential row decoder
+    // is cheaper for wide projections or when the whole row is requested.
+    const bool narrow_projection = cols_projector.count() <= 4 &&
                                    cols_projector.count() < read_info_->get_request_count();
     for (int64_t idx = 0; OB_SUCC(ret) && idx < row_cap; ++idx) {
       row_idx = row_ids[idx];

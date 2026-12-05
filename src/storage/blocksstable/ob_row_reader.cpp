@@ -397,16 +397,24 @@ int ObRowReader::read_memtable_row(
   } else if (OB_FAIL(setup_row(row_buf, row_len))) {
   } else {
     datum_row.count_ = read_info.get_request_count();
-    int64_t store_idx = 0;
     const ObColumnIndexArray &cols_index = read_info.get_memtable_columns_index();
-    for (int i = 0; OB_SUCC(ret) && i < read_info.get_request_count(); ++i) {
-      if (!nop_bitmap.test(i)) { // is_nop, read current cell
-      } else  {
-        store_idx = cols_index.at(i);
-        if (store_idx < 0 || store_idx >= row_header_->get_column_count()) { // not exists
-        } else if (OB_FAIL(read_specific_column_in_cluster(store_idx, datum_row.storage_datums_[i]))) {
-        } else if (!datum_row.storage_datums_[i].is_nop()) {
-          nop_bitmap.set_false(i);
+    const int64_t request_count = datum_row.count_;
+    const int32_t *projection = !cols_index.rowkey_mode_ && cols_index.array_.count() >= request_count
+        ? &cols_index.array_[0] : nullptr;
+    const int64_t stored_columns = row_header_->get_column_count();
+    const bool single_cluster = row_header_->is_single_cluster();
+    if (single_cluster && OB_FAIL(analyze_info_and_init_reader(0))) {
+    }
+    for (int64_t i = 0; OB_SUCC(ret) && i < request_count; ++i) {
+      if (nop_bitmap.test(i)) {
+        const int32_t store_idx = projection != nullptr ? projection[i] : cols_index.at(i);
+        if (store_idx >= 0 && store_idx < stored_columns) {
+          ObStorageDatum &cell = datum_row.storage_datums_[i];
+          ret = single_cluster ? cluster_reader_.read_storage_datum(store_idx, cell)
+                               : read_specific_column_in_cluster(store_idx, cell);
+          if (OB_SUCC(ret) && !cell.is_nop()) {
+            nop_bitmap.set_false(i);
+          }
         }
       }
     }

@@ -396,6 +396,8 @@ private:
   int filter_func_lookup_iter(bool is_vectorized, bool& filter_res);
   bool can_batch_filter_by_rowkey() const;
   int filter_rowkey_batch(int64_t begin, int64_t size);
+  int align_visible_vids(common::ObObj *ids, int64_t size, common::ObRowkey *const *visible, int64_t count,
+                         common::ObRowkey **aligned, int64_t &probes);
   int filter_by_index_back(int64_t vid, ObNewRow *row, bool is_vectorized, bool& filter_res);
   int post_query_vid_with_filter(ObVectorQueryAdaptorResultContext *ada_ctx, 
                                 ObPluginVectorIndexAdaptor* adaptor, 

@@ -487,48 +487,44 @@ int ObTextRetrievalDaaTTokenIter::get_next_row() {
     need_load = true;
   }
   if (OB_SUCC(ret) && need_load) {
-    if (OB_NOT_NULL(relevance_expr_)) {
-      if (OB_FAIL(save_relevances_and_docids())) {
-      }
-    } else if (OB_FAIL(save_docids())) {
-    }
+    ret = save_postings();
   }
   return ret;
 }
 
-int ObTextRetrievalDaaTTokenIter::save_relevances_and_docids()
+int ObTextRetrievalDaaTTokenIter::save_postings()
 {
   int ret = OB_SUCCESS;
-  if (OB_ISNULL(relevance_expr_) || OB_ISNULL(inv_scan_domain_id_col_)) {
-    ret = OB_INVALID_ARGUMENT;
-  } else if (OB_FAIL(relevance_expr_->eval_batch(*eval_ctx_, *token_iter_->get_skip(), count_))) {
-  } else {
-    cur_idx_ = 0;
-    const ObDatumVector &relevance_datum = relevance_expr_->locate_expr_datumvector(*eval_ctx_);
-    const ObDatumVector &doc_id_datum = inv_scan_domain_id_col_->locate_expr_datumvector(*eval_ctx_);
-    for (int64_t i = 0; OB_SUCC(ret) && i < count_; ++i) {
-      if (OB_LIKELY(!token_iter_->get_skip()->at(i))) {
-        relevance_[i] = relevance_datum.at(i)->get_double();
-        if (OB_FAIL(doc_id_[i].from_datum(*doc_id_datum.at(i)))) {
-        }
-      }
-    }
-  }
-  return ret;
-}
-
-int ObTextRetrievalDaaTTokenIter::save_docids()
-{
-  int ret = OB_SUCCESS;
+  const sql::ObBitVector &skip = *token_iter_->get_skip();
   if (OB_ISNULL(inv_scan_domain_id_col_)) {
     ret = OB_INVALID_ARGUMENT;
+  } else if (relevance_expr_ != nullptr && OB_FAIL(relevance_expr_->eval_batch(*eval_ctx_, skip, count_))) {
   } else {
     cur_idx_ = 0;
-    const ObDatumVector &doc_id_datum = inv_scan_domain_id_col_->locate_expr_datumvector(*eval_ctx_);
-    for (int64_t i = 0; OB_SUCC(ret) && i < count_; ++i) {
-      if (OB_LIKELY(!token_iter_->get_skip()->at(i))) {
-        if (OB_FAIL(doc_id_[i].from_datum(*doc_id_datum.at(i)))) {
-        };
+    const ObDatumVector ids = inv_scan_domain_id_col_->locate_expr_datumvector(*eval_ctx_);
+    ObDatumVector scores;
+    if (relevance_expr_ != nullptr) {
+      scores = relevance_expr_->locate_expr_datumvector(*eval_ctx_);
+    }
+    ObDocIdExt *dst_ids = doc_id_.get_data();
+    double *dst_scores = relevance_.get_data();
+    if (skip.accumulate_bit_cnt(count_) == 0) {
+      const ObDatum *id = ids.datums_;
+      const ObDatum *score = scores.datums_;
+      for (int64_t i = 0; OB_SUCC(ret) && i < count_; ++i) {
+        if (score != nullptr) {
+          dst_scores[i] = score->get_double();
+          score += scores.is_batch();
+        }
+        ret = dst_ids[i].from_datum(*id);
+        id += ids.is_batch();
+      }
+    } else {
+      for (int64_t i = 0; OB_SUCC(ret) && i < count_; ++i) {
+        if (!skip.at(i)) {
+          if (scores.datums_ != nullptr) { dst_scores[i] = scores.at(i)->get_double(); }
+          ret = dst_ids[i].from_datum(*ids.at(i));
+        }
       }
     }
   }

@@ -93,8 +93,10 @@ public:
                ObEvalCtx &ctx, ObIAllocator &alloc)
   {
     int ret = OB_SUCCESS;
-    Entry incoming{distance, seen_, null_order, nullptr, 0};
-    if (size_ < limit || incoming < heap_[0]) {
+    // Equal distances retain the earlier ordinal from the ordered primary scan.
+    if (size_ < limit || null_order < heap_[0].null_order_
+        || (null_order == heap_[0].null_order_ && distance < heap_[0].distance_)) {
+      Entry incoming{distance, seen_, null_order, nullptr, 0};
       int64_t bytes = 0;
       if (size_ == limit) {
         std::pop_heap(heap_, heap_ + size_);
@@ -230,6 +232,14 @@ int ObDASHNSWScanIter::prepare_primary_topk(const ExprFixedArray &output, bool b
                      vec_op_alloc_.alloc(sizeof(PrimaryVectorTopK::Entry) * limit)))) {
     ret = OB_ALLOCATE_MEMORY_FAILED;
   } else {
+    const auto distance_func = ObExprVectorDistance::DisFunc<float>::distance_funcs[static_cast<int64_t>(metric)];
+    const bool negate = distance_calc_->type_ == T_FUN_SYS_NEGATIVE_INNER_PRODUCT;
+    const auto calc_distance = [&](const ObString &value, double &distance) -> int {
+      return value.length() == query.length()
+          ? distance_func(reinterpret_cast<const float *>(value.ptr()), reinterpret_cast<const float *>(query.ptr()),
+                          dim_, distance)
+          : OB_ERR_INVALID_VECTOR_DIM;
+    };
     auto &top = *primary_topk_;
     top.key_exprs_ = &pk->rowkey_exprs_;
     ObEvalCtx::BatchInfoScopeGuard guard(ctx);
@@ -248,27 +258,34 @@ int ObDASHNSWScanIter::prepare_primary_topk(const ExprFixedArray &output, bool b
         ret = OB_SUCCESS;
       }
       guard.set_batch_size(count);
+      const ObDatumVector datums = column->locate_expr_datumvector(ctx);
       for (int64_t i = 0; OB_SUCC(ret) && i < count; ++i) {
         guard.set_batch_idx(i);
-        ObDatum &datum = column->locate_expr_datum(ctx);
+        const ObDatum &datum = *datums.at(i);
         if (OB_FAIL(top.save_key(*top.key_exprs_, ctx))) {
         } else if (datum.is_null() || top.seen_ > MAX_HNSW_BRUTE_FORCE_SIZE) {
         } else {
-          ObEvalCtx::TempAllocGuard tmp(ctx);
           ObString vector = datum.get_string();
+          const bool has_header = column->obj_meta_.has_lob_header();
+          const ObLobLocatorV2 locator(vector, has_header);
           double distance = 0;
-          if (OB_FAIL(ObTextStringHelper::read_real_string_data(*exec_ctx_, &tmp.get_allocator(), ObLongTextType,
-                                CS_TYPE_BINARY, column->obj_meta_.has_lob_header(), vector))) {
-          } else if (vector.length() != query.length()) {
-            ret = OB_ERR_INVALID_VECTOR_DIM;
-          } else if (OB_FAIL(ObExprVectorDistance::DisFunc<float>::distance_funcs[static_cast<int64_t>(metric)](
-                       reinterpret_cast<const float *>(vector.ptr()), reinterpret_cast<const float *>(query.ptr()),
-                       dim_, distance))) {
-            if (ret == OB_ERR_NULL_VALUE) {
-              ret = top.consider(0.0, null_order, limit, output, ctx, vec_op_alloc_);
+          if (!has_header) {
+            ret = calc_distance(vector, distance);
+          } else if (locator.is_valid() && !locator.is_delta_temp_lob() && locator.has_inrow_data()) {
+            if (OB_SUCC(locator.get_inrow_data(vector))) {
+              ret = calc_distance(vector, distance);
             }
           } else {
-            if (distance_calc_->type_ == T_FUN_SYS_NEGATIVE_INNER_PRODUCT && distance != 0.0) {
+            ObEvalCtx::TempAllocGuard tmp(ctx);
+            if (OB_SUCC(ObTextStringHelper::read_real_string_data(*exec_ctx_, &tmp.get_allocator(), ObLongTextType,
+                                                                 CS_TYPE_BINARY, has_header, vector))) {
+              ret = calc_distance(vector, distance);
+            }
+          }
+          if (ret == OB_ERR_NULL_VALUE) {
+            ret = top.consider(0.0, null_order, limit, output, ctx, vec_op_alloc_);
+          } else if (OB_SUCC(ret)) {
+            if (negate && distance != 0.0) {
               distance = -distance;
             }
             ret = top.consider(distance, 0, limit, output, ctx, vec_op_alloc_);
@@ -3117,6 +3134,49 @@ bool ObDASHNSWScanIter::can_batch_filter_by_rowkey() const
   return supported;
 }
 
+// KeepOrder returns the visible keys in request order. Once we know the
+// visible count of the left half, the count of the right half follows from
+// the parent. Fully present or absent spans require no scan at all.
+int ObDASHNSWScanIter::align_visible_vids(ObObj *ids, int64_t size, ObRowkey *const *visible,
+                                         int64_t count, ObRowkey **aligned, int64_t &probes)
+{
+  int ret = OB_SUCCESS;
+  if (OB_UNLIKELY(count < 0 || count > size)) {
+    ret = OB_ERR_UNEXPECTED;
+  } else if (count == 0) {
+    std::fill_n(aligned, size, nullptr);
+  } else if (count == size) {
+    std::copy_n(visible, count, aligned);
+  } else {
+    const int64_t left = size / 2;
+    int64_t left_count = 0;
+    for (int64_t i = 0; OB_SUCC(ret) && i < left; ++i) {
+      ObRowkey id(ids + i, 1);
+      ret = ObDasVecScanUtils::set_lookup_key(id, vid_rowkey_scan_param_, vid_rowkey_ctdef_->ref_table_id_);
+    }
+    ++probes;
+    if (OB_SUCC(ret) && OB_SUCC(do_vid_rowkey_table_scan())) {
+      while (OB_SUCC(ret)) {
+        vid_rowkey_iter_->clear_evaluated_flag();
+        if (OB_SUCC(vid_rowkey_iter_->get_next_row())) {
+          ++left_count;
+        }
+      }
+      if (ret == OB_ITER_END) {
+        ret = reuse_vid_rowkey_iter();
+      }
+    }
+    if (OB_SUCC(ret) && (left_count > count || count - left_count > size - left)) {
+      ret = OB_ERR_UNEXPECTED;
+    }
+    if (OB_SUCC(ret) && OB_SUCC(align_visible_vids(ids, left, visible, left_count, aligned, probes))) {
+      ret = align_visible_vids(ids + left, size - left, visible + left_count, count - left_count,
+                               aligned + left, probes);
+    }
+  }
+  return ret;
+}
+
 int ObDASHNSWScanIter::filter_rowkey_batch(int64_t begin, int64_t size)
 {
   int ret = OB_SUCCESS;
@@ -3175,18 +3235,13 @@ int ObDASHNSWScanIter::filter_rowkey_batch(int64_t begin, int64_t size)
     }
     if (OB_SUCC(ret) && OB_FAIL(reuse_vid_rowkey_iter())) {
     } else if (OB_SUCC(ret) && keys.count() != size) {
-      // A missing VID has no projected key in this mapping scan. Resolve
-      // this batch individually to identify exactly which positions vanished.
-      keys.reuse();
-      for (int64_t i = 0; OB_SUCC(ret) && i < size; ++i) {
-        ObRowkey id(ids + i, 1);
-        ObRowkey *key = nullptr;
-        if (OB_FAIL(get_rowkey_from_vid_rowkey_table(allocator, id, key)) && ret == OB_ITER_END) {
-          key = nullptr;
-          ret = OB_SUCCESS;
-        }
-        if (OB_SUCC(ret) && OB_FAIL(keys.push_back(key))) {
-        }
+      ObSEArray<ObRowkey *, 16> aligned;
+      int64_t probes = 0;
+      if (OB_FAIL(aligned.prepare_allocate(size))) {
+      } else if (OB_FAIL(align_visible_vids(ids, size, keys.get_data(), keys.count(), &aligned.at(0), probes))) {
+      } else {
+        LOG_DEBUG("aligned sparse VID mapping", K(size), "visible", keys.count(), K(probes));
+        ret = keys.assign(aligned);
       }
     }
   }

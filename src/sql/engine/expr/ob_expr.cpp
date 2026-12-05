@@ -623,9 +623,14 @@ int ObExpr::eval_one_datum_of_batch(ObEvalCtx &ctx, common::ObDatum *&datum) con
   } else if (!info->evaluated_) {
     need_evaluate = true;
     to_bit_vector(frame + eval_flags_off_)->reset(ctx.get_batch_size());
-    reset_datums_ptr(frame, ctx.get_batch_size());
-    // See `clear_datum_descriptors` above for the rationale.
-    clear_datum_descriptors(frame, INNER_BATCH_SIZE());
+    // Initialize pointers and descriptors together. Legacy batch readers
+    // can inspect unwritten slots even when scalar evaluation starts a batch.
+    ObDatum *slots = reinterpret_cast<ObDatum *>(frame + datum_off_);
+    char *payload = frame + res_buf_off_;
+    for (int64_t i = 0; i < INNER_BATCH_SIZE(); ++i, payload += res_buf_len_) {
+      slots[i].ptr_ = payload;
+      slots[i].pack_ = 0;
+    }
     info->evaluated_ = true;
     info->cnt_ = ctx.get_batch_size();
     info->point_to_frame_ = true;

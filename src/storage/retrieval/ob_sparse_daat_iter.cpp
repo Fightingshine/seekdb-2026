@@ -23,6 +23,142 @@ namespace oceanbase
 namespace storage
 {
 
+namespace
+{
+// Each posting list owns one leaf. Interior nodes only carry the winning
+// index and whether that id is unique within the subtree.
+class PostingMergeTree final : public ObSRMergeHeap
+{
+  struct Head
+  {
+    ObSRMergeItem item_;
+    uint64_t prefix_ = 0;
+    TO_STRING_KV(K_(item), K_(prefix));
+  };
+  struct Winner
+  {
+    int idx_ = -1;
+    bool unique_ = true;
+    TO_STRING_KV(K_(idx), K_(unique));
+  };
+public:
+  PostingMergeTree(const ObFixedArray<const ObDatum *, ObIAllocator> &ids, bool numeric)
+    : ids_(ids), numeric_(numeric), leaves_(1), active_(0) {}
+  ObRowMergerType type() override { return ObRowMergerType::LOSER_TREE; }
+  int init(int64_t capacity, int64_t count, ObIAllocator &alloc) override
+  {
+    int ret = OB_SUCCESS;
+    heads_.set_allocator(&alloc);
+    tree_.set_allocator(&alloc);
+    if (capacity <= 0 || capacity > INT32_MAX / 2 || count != capacity) {
+      ret = OB_INVALID_ARGUMENT;
+    } else {
+      while (leaves_ < capacity) { leaves_ *= 2; }
+      if (OB_FAIL(heads_.prepare_allocate(capacity))) {
+      } else if (OB_FAIL(tree_.prepare_allocate(2L * leaves_))) {
+      }
+    }
+    return ret;
+  }
+  bool is_inited() const override { return tree_.count() > 0; }
+  int open(int64_t count) override { return count == heads_.count() ? OB_SUCCESS : OB_INVALID_ARGUMENT; }
+  void reset() override { heads_.reset(); tree_.reset(); active_ = 0; leaves_ = 1; }
+  void reuse() override { std::fill_n(tree_.get_data(), tree_.count(), Winner{}); active_ = 0; }
+  int count() const override { return active_; }
+  bool empty() const override { return active_ == 0; }
+  bool is_unique_champion() const override { return tree_.get_data()[1].unique_; }
+  int top(const ObSRMergeItem *&item) override
+  {
+    if (empty()) { return OB_EMPTY_RESULT; }
+    item = &heads_.get_data()[tree_.get_data()[1].idx_].item_;
+    return OB_SUCCESS;
+  }
+  int pop() override
+  {
+    if (empty()) { return OB_EMPTY_RESULT; }
+    update(tree_.get_data()[1].idx_, false);
+    --active_;
+    return OB_SUCCESS;
+  }
+  int push(const ObSRMergeItem &item) override
+  {
+    const int64_t idx = item.iter_idx_;
+    if (OB_UNLIKELY(idx < 0 || idx >= heads_.count() || tree_.get_data()[leaves_ + idx].idx_ >= 0)) {
+      return OB_ERR_UNEXPECTED;
+    }
+    const ObDatum &id = *ids_.get_data()[idx];
+    Head &head = heads_.get_data()[idx];
+    head.item_ = item;
+    head.prefix_ = 0;
+    if (!id.is_null()) {
+      if (numeric_) {
+        head.prefix_ = id.get_uint64();
+      } else {
+        const auto n = std::min<size_t>(sizeof(head.prefix_), id.len_);
+        if (n > 0) { MEMCPY(&head.prefix_, id.ptr_, n); }
+#if __BYTE_ORDER__ == __ORDER_LITTLE_ENDIAN__
+        head.prefix_ = __builtin_bswap64(head.prefix_);
+#endif
+      }
+    }
+    update(idx, true);
+    ++active_;
+    return OB_SUCCESS;
+  }
+  int push_top(const ObSRMergeItem &item) override { return push(item); }
+  int rebuild() override { return OB_SUCCESS; }
+
+private:
+  int compare(int left, int right) const
+  {
+    const ObDatum &a = *ids_.get_data()[left];
+    const ObDatum &b = *ids_.get_data()[right];
+    const uint64_t x = heads_.get_data()[left].prefix_;
+    const uint64_t y = heads_.get_data()[right].prefix_;
+    int cmp = 0;
+    if (a.is_null() || b.is_null()) {
+      cmp = static_cast<int>(b.is_null()) - static_cast<int>(a.is_null());
+    } else if (x != y) {
+      cmp = x < y ? -1 : 1;
+    } else if (!numeric_) {
+      constexpr uint32_t prefix_size = sizeof(uint64_t);
+      const uint32_t n = std::min<uint32_t>(a.len_, b.len_);
+      if (n > prefix_size) {
+        cmp = MEMCMP(a.ptr_ + prefix_size, b.ptr_ + prefix_size, n - prefix_size);
+      }
+      if (cmp == 0) { cmp = static_cast<int>(a.len_) - static_cast<int>(b.len_); }
+    }
+    return cmp;
+  }
+  void update(int idx, bool present)
+  {
+    Winner *tree = tree_.get_data();
+    int pos = leaves_ + idx;
+    tree[pos] = {present ? idx : -1, true};
+    while ((pos /= 2) > 0) {
+      const Winner l = tree[pos * 2];
+      const Winner r = tree[pos * 2 + 1];
+      if (l.idx_ < 0) {
+        tree[pos] = r;
+      } else if (r.idx_ < 0) {
+        tree[pos] = l;
+      } else {
+        const int cmp = compare(l.idx_, r.idx_);
+        tree[pos] = cmp <= 0 ? l : r;
+        // Equal ids accumulate in token index order, including for BM25.
+        if (cmp == 0) { tree[pos].unique_ = false; }
+      }
+    }
+  }
+  const ObFixedArray<const ObDatum *, ObIAllocator> &ids_;
+  ObFixedArray<Head, ObIAllocator> heads_;
+  ObFixedArray<Winner, ObIAllocator> tree_;
+  const bool numeric_;
+  int leaves_;
+  int active_;
+};
+} // namespace
+
 ObSRMergeCmp::ObSRMergeCmp()
   : cmp_func_(nullptr),
     binary_string_(false),
@@ -456,7 +592,13 @@ int ObSRDaaTIterImpl::init_merge_heap(const int64_t count)
   int ret = OB_SUCCESS;
   ObSRSimpleMerger *simple_merge = nullptr;
   ObSRMergeHeap *loser_tree = nullptr;
-  if (count <= ObSRSimpleMerger::USE_SIMPLE_MERGER_MAX_TABLE_CNT) {
+  const auto &id_meta = iter_param_->id_proj_expr_->datum_meta_;
+  const bool numeric = id_meta.type_ == ObUInt64Type;
+  if (numeric || (id_meta.type_ == ObVarcharType && id_meta.cs_type_ == CS_TYPE_BINARY)) {
+    if (OB_ISNULL(merge_heap_ = OB_NEWx(PostingMergeTree, iter_allocator_, iter_domain_ids_, numeric))) {
+      ret = OB_ALLOCATE_MEMORY_FAILED;
+    }
+  } else if (count <= ObSRSimpleMerger::USE_SIMPLE_MERGER_MAX_TABLE_CNT) {
     if (OB_ISNULL(simple_merge = OB_NEWx(ObSRSimpleMerger, iter_allocator_, merge_cmp_))) {
       ret = OB_ALLOCATE_MEMORY_FAILED;
     } else {

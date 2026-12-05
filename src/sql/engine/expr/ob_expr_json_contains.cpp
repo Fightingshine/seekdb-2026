@@ -210,9 +210,41 @@ int get_contains_ctx(const ObExpr &expr, ObEvalCtx &ctx, std::optional<JsonConta
   return ret;
 }
 
-int eval_contains_row(const ObExpr &expr, ObEvalCtx &ctx, JsonContainsCtx &cache, ObDatum &res)
+int eval_contains_row(const ObExpr &expr, ObEvalCtx &ctx, JsonContainsCtx &cache, ObDatum &res,
+                      const ObDatum *batch_target = nullptr)
 {
   int ret = OB_SUCCESS;
+  // The cached candidate belongs to this execution. For ordinary inline JSON
+  // borrow the target only for the duration of this probe.
+  const ObExpr &target = *expr.args_[0];
+  if (expr.arg_cnt_ == 2 && cache.candidate_.ready_ && cache.candidate_.count_ >= 0
+      && !cache.candidate_.is_null_ && target.datum_meta_.type_ == ObJsonType) {
+    ObDatum *evaluated = nullptr;
+    if (nullptr == batch_target) {
+      if (OB_FAIL(target.eval(ctx, evaluated))) {
+        return ret;
+      }
+      batch_target = evaluated;
+    }
+    if (!batch_target->is_null()) {
+      ObString bytes = batch_target->get_string();
+      if (target.obj_meta_.has_lob_header()) {
+        const auto *lob = reinterpret_cast<const ObLobCommon *>(bytes.ptr());
+        if (bytes.length() >= sizeof(ObLobCommon) && lob->is_valid()
+            && !lob->is_mem_loc_ && lob->in_row_ && !lob->is_init_) {
+          bytes.assign_ptr(lob->buffer_, bytes.length() - sizeof(ObLobCommon));
+        } else {
+          bytes.reset();
+        }
+      }
+      const int match = bytes.empty() ? -1 : probe_array(bytes, cache.candidate_);
+      if (match >= 0) {
+        res.set_int(match);
+        ++cache.fast_rows_;
+        return OB_SUCCESS;
+      }
+    }
+  }
   bool is_null_result = false;
   ObEvalCtx::TempAllocGuard tmp_alloc_g(ctx);
   MultimodeAlloctor temp_allocator(tmp_alloc_g.get_allocator());
@@ -331,10 +363,12 @@ int ObExprJsonContains::eval_json_contains_batch(const ObExpr &expr, ObEvalCtx &
     ObEvalCtx::BatchInfoScopeGuard guard(ctx);
     ObBitVector &flags = expr.get_evaluated_flags(ctx);
     ObDatum *results = expr.locate_batch_datums(ctx);
+    const ObDatum *targets = expr.args_[0]->locate_batch_datums(ctx);
+    const int64_t stride = expr.args_[0]->is_batch_result() ? 1 : 0;
     for (int64_t i = 0; OB_SUCC(ret) && i < size; ++i) {
       if (!skip.at(i) && !flags.at(i)) {
         guard.set_batch_idx(i);
-        if (OB_FAIL(eval_contains_row(expr, ctx, *cache, results[i]))) {
+        if (OB_FAIL(eval_contains_row(expr, ctx, *cache, results[i], targets + i * stride))) {
         } else {
           flags.set(i);
         }

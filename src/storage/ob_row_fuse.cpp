@@ -216,6 +216,20 @@ int ObRowFuse::fuse_row(const blocksstable::ObDatumRow &former,
                          && result.count_ != former.count_)) {
         ret = common::OB_INVALID_ARGUMENT;
         STORAGE_LOG(WARN, "Invalid arguments", K(ret), K(former), K(result), K(nop_pos.count()));
+      } else if (first_val && nullptr == allocator) {
+        // A fresh shallow result is also the complete result for a unique key.
+        // Keep missing columns for older sources and subsequent default filling.
+        int64_t missing = 0;
+        for (int64_t i = 0; i < column_cnt; ++i) {
+          const auto &cell = former.storage_datums_[i];
+          result.storage_datums_[i] = cell;
+          if (cell.is_nop()) {
+            nop_pos.nops_[missing++] = static_cast<int16_t>(i);
+          }
+        }
+        nop_pos.count_ = missing;
+        final_result = missing == 0;
+        result.count_ = MAX(result.count_, former.count_);
       } else {
         STORAGE_LOG(DEBUG, "start to fuse", K(former), K(result), K(nop_pos.count()));
         int64_t idx = -1;

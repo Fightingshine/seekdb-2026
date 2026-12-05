@@ -143,8 +143,7 @@ public:
     return ret;
   }
 private:
-  int save_relevances_and_docids();
-  int save_docids();
+  int save_postings();
   ObArenaAllocator *allocator_;
   ObTextRetrievalTokenIter *token_iter_;
   sql::ObEvalCtx *eval_ctx_;

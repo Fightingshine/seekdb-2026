@@ -2831,11 +2831,15 @@ int ObPushdownOperator::write_trans_info_datum(blocksstable::ObDatumRow &out_row
 int ObPushdownOperator::clear_datum_eval_flag()
 {
   int ret = OB_SUCCESS;
-  FOREACH_CNT(e, expr_spec_.calc_exprs_) {
-    if ((*e)->is_batch_result()) {
-      (*e)->get_evaluated_flags(eval_ctx_).unset(eval_ctx_.get_batch_idx());
+  const int64_t idx = eval_ctx_.get_batch_idx();
+  const uint64_t keep_mask = ~(uint64_t(1) << (idx % ObBitVector::WORD_BITS));
+  ObExpr *const *exprs = expr_spec_.calc_exprs_.get_data();
+  for (int64_t i = 0; i < expr_spec_.calc_exprs_.count(); ++i) {
+    ObExpr &expr = *exprs[i];
+    if (expr.is_batch_result()) {
+      *expr.get_evaluated_flags(eval_ctx_).align_at(idx) &= keep_mask;
     } else {
-      (*e)->get_eval_info(eval_ctx_).clear_evaluated_flag();
+      expr.get_eval_info(eval_ctx_).clear_evaluated_flag();
     }
   }
   return ret;

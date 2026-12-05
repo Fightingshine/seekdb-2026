@@ -439,21 +439,20 @@ void ObDASScanOp::reset_access_datums_ptr(const ObDASBaseCtDef *ctdef, ObEvalCtx
   if (ctdef != nullptr) {
     if (ctdef->op_type_== DAS_OP_TABLE_SCAN) {
       const ObDASScanCtDef *scan_ctdef = static_cast<const ObDASScanCtDef*>(ctdef);
-      FOREACH_CNT(e, scan_ctdef->pd_expr_spec_.access_exprs_) {
-        (*e)->locate_datums_for_update(eval_ctx, capacity);
-        ObEvalInfo &info = (*e)->get_eval_info(eval_ctx);
-        info.point_to_frame_ = true;
+      auto reset = [&](const ObExpr &expr) {
+        // A scalar result owns exactly one frame slot even in a vectorized scan.
+        const int64_t slots = expr.is_batch_result() ? capacity : 1;
+        expr.locate_datums_for_update(eval_ctx, slots);
+        expr.get_eval_info(eval_ctx).point_to_frame_ = true;
+      };
+      for (int64_t i = 0; i < scan_ctdef->pd_expr_spec_.access_exprs_.count(); ++i) {
+        reset(*scan_ctdef->pd_expr_spec_.access_exprs_.get_data()[i]);
       }
-      FOREACH_CNT(e, scan_ctdef->pd_expr_spec_.pd_storage_aggregate_output_) {
-        (*e)->locate_datums_for_update(eval_ctx, capacity);
-        ObEvalInfo &info = (*e)->get_eval_info(eval_ctx);
-        info.point_to_frame_ = true;
+      for (int64_t i = 0; i < scan_ctdef->pd_expr_spec_.pd_storage_aggregate_output_.count(); ++i) {
+        reset(*scan_ctdef->pd_expr_spec_.pd_storage_aggregate_output_.get_data()[i]);
       }
       if (scan_ctdef->trans_info_expr_ != nullptr) {
-        ObExpr *trans_expr = scan_ctdef->trans_info_expr_;
-        trans_expr->locate_datums_for_update(eval_ctx, capacity);
-        ObEvalInfo &info = trans_expr->get_eval_info(eval_ctx);
-        info.point_to_frame_ = true;
+        reset(*scan_ctdef->trans_info_expr_);
       }
     } else {
       for (int64_t i = 0; i < ctdef->children_cnt_; i++) {

@@ -479,8 +479,8 @@ int ObIMicroBlockRowScanner::apply_black_filter_batch(
   int64_t cur_row_index = pd_filter_info.start_;
   int64_t end_row_index = pd_filter_info.start_ + pd_filter_info.count_;
   int32_t *row_ids = pd_filter_info.row_ids_;
-  int64_t row_cap = 0;
-  int64_t bitmap_offset = 0;
+  int64_t skipped_rows = 0;
+  int64_t empty_batches = 0;
   const common::ObIArray<int32_t> &col_offsets = filter.get_col_offsets();
   ObSEArray<ObSqlDatumInfo, 16> datum_infos;
   bool filter_applied_directly = false;
@@ -500,16 +500,38 @@ int ObIMicroBlockRowScanner::apply_black_filter_batch(
   if (OB_FAIL(ret) || filter_applied_directly) {
   } else if (OB_FAIL(filter.get_datums_from_column(datum_infos))) {
   } else {
+    const uint8_t *parent_bits = nullptr;
+    if (nullptr != parent && parent->need_check_row_filter()) {
+      parent_bits = parent->get_result()->get_data();
+    }
+    const bool keep_set = nullptr != parent && parent->is_logic_and_node();
     while (OB_SUCC(ret) && cur_row_index < end_row_index) {
-      row_cap = MIN(pd_filter_info.batch_size_, end_row_index - cur_row_index);
-      for (int64_t i = 0; i < row_cap; i++) {
-        row_ids[i] = cur_row_index + i;
+      const int64_t row_cap = MIN(pd_filter_info.batch_size_, end_row_index - cur_row_index);
+      const int64_t bitmap_offset = cur_row_index - pd_filter_info.start_;
+      int64_t selected = 0;
+      if (nullptr == parent_bits) {
+        for (int64_t i = 0; i < row_cap; ++i) {
+          row_ids[i] = cur_row_index + i;
+        }
+        selected = row_cap;
+      } else {
+        for (int64_t i = 0; i < row_cap; ++i) {
+          if ((parent_bits[bitmap_offset + i] != 0) == keep_set) {
+            row_ids[selected++] = cur_row_index + i;
+          }
+        }
+      }
+      skipped_rows += row_cap - selected;
+      if (0 == selected) {
+        ++empty_batches;
+        cur_row_index += row_cap;
+        continue;
       }
       if (0 == filter.get_col_count()) {
       } else if (OB_FAIL(get_rows_for_old_format(col_offsets,
                                                  filter.get_col_params(),
                                                  row_ids,
-                                                 row_cap,
+                                                 selected,
                                                  0,
                                                  pd_filter_info.cell_data_ptrs_,
                                                  filter.get_filter_node().column_exprs_,
@@ -519,15 +541,21 @@ int ObIMicroBlockRowScanner::apply_black_filter_batch(
       }
 
       if (OB_FAIL(ret)) {
-      } else if (OB_FAIL(filter.filter_batch(parent, bitmap_offset, bitmap_offset + row_cap, result_bitmap))) {
-      } else {
-        cur_row_index += row_cap;
-        bitmap_offset += row_cap;
+      } else if (OB_FAIL(filter.filter_batch(nullptr, bitmap_offset, bitmap_offset + selected, result_bitmap))) {
+      } else if (selected < row_cap) {
+        // Expand the dense result into the leaf's initially empty bitmap.
+        // Each destination is at or after its source, so scatter backwards.
+        uint8_t *bits = result_bitmap.get_data() + bitmap_offset;
+        for (int64_t i = selected - 1; i >= 0 && row_ids[i] != cur_row_index + i; --i) {
+          bits[row_ids[i] - cur_row_index] = bits[i];
+          bits[i] = 0;
+        }
       }
+      cur_row_index += row_cap;
     }
   }
   LOG_TRACE("[PUSHDOWN] apply black filter batch", K(ret), K(filter_applied_directly),
-            K(pd_filter_info.start_), K(pd_filter_info.count_),
+            K(pd_filter_info.start_), K(pd_filter_info.count_), K(skipped_rows), K(empty_batches),
             K(result_bitmap.popcnt()), K(result_bitmap), K(filter));
   return ret;
 }
