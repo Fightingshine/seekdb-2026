@@ -21,6 +21,7 @@
 #include "sql/optimizer/ob_log_table_scan.h"
 #include "sql/rewrite/ob_transform_utils.h"
 #include "sql/optimizer/ob_access_path_estimation.h"
+#include "sql/optimizer/ob_dynamic_sampling.h"
 #include "sql/optimizer/stat/ob_opt_stat_manager.h"
 #include "sql/rewrite/ob_predicate_deduce.h"
 #include "query/vector/ob_vector_index_util.h"
@@ -1672,6 +1673,86 @@ int ObJoinOrder::init_sample_info_for_access_path(AccessPath *ap,
   return ret;
 }
 
+// A membership test on a stored JSON value has no scalar histogram. Sample
+// only a direct column and literal binding: this is deterministic and the
+// sampling query returns a count, without projecting document LOBs.
+static bool is_sampleable_membership(const ObRawExpr &filter)
+{
+  const ObRawExpr *expr = &filter;
+  if (expr->get_expr_type() == T_OP_BOOL && expr->get_param_count() == 1) {
+    expr = expr->get_param_expr(0);
+  }
+  return expr != nullptr && expr->get_expr_type() == T_FUN_SYS_JSON_CONTAINS
+         && expr->get_param_count() == 2 && expr->get_param_expr(0)->is_column_ref_expr()
+         && expr->get_param_expr(1)->is_const_raw_expr();
+}
+
+// Cardinality can vary from one document to the whole collection for two
+// bindings of the same membership test. Let the plan cache reuse this access
+// choice only for the bound candidate on which it was costed.
+static int guard_sampled_match_binding(ObLogPlan &plan, const ObRawExpr &predicate)
+{
+  int ret = OB_SUCCESS;
+  const ObRawExpr *expr = predicate.get_expr_type() == T_OP_BOOL
+      ? predicate.get_param_expr(0) : &predicate;
+  const ObRawExpr *needle = expr->get_param_expr(1);
+  if (needle->get_expr_type() == T_QUESTIONMARK) {
+    const ObPhysicalPlanCtx *ctx = plan.get_optimizer_context().get_exec_ctx()->get_physical_plan_ctx();
+    const int64_t idx = static_cast<const ObConstRawExpr *>(needle)->get_value().get_unknown();
+    ObPCConstParamInfo constraint;
+    if (OB_ISNULL(ctx) || idx < 0 || idx >= ctx->get_param_store().count()) {
+      ret = OB_ERR_UNEXPECTED;
+    } else if (OB_FAIL(constraint.const_idx_.push_back(idx))) {
+    } else if (OB_FAIL(constraint.const_params_.push_back(ctx->get_param_store().at(idx)))) {
+    } else if (OB_FAIL(add_var_to_array_no_dup(
+        plan.get_stmt()->get_query_ctx()->all_plan_const_param_constraints_, constraint))) {
+    }
+  }
+  return ret;
+}
+
+static int estimate_match_lookup_fraction(ObLogPlan &plan, ObCostTableScanInfo &info)
+{
+  int ret = OB_SUCCESS;
+  ObSEArray<ObRawExpr *, 4> filters;
+  bool has_match = false;
+  OptSelectivityDSParam ds;
+  ObSEArray<ObExprSelPair, 4> sampled;
+  ds.table_meta_ = plan.get_basic_table_metas().get_table_meta_by_table_id(info.table_id_);
+  for (int64_t i = 0; !has_match && i < info.table_filters_.count(); ++i) {
+    has_match = info.table_filters_.at(i)->has_flag(CNT_MATCH_EXPR);
+  }
+  if (!has_match) {
+    return ret;
+  }
+  for (int64_t i = 0; OB_SUCC(ret) && i < info.table_filters_.count(); ++i) {
+    ObRawExpr *expr = info.table_filters_.at(i);
+    if (expr->has_flag(CNT_MATCH_EXPR)) {
+      // MATCH is evaluated by the directed lookup itself.
+    } else if (OB_FAIL(filters.push_back(expr))) {
+    } else if (is_sampleable_membership(*expr) && OB_FAIL(ds.quals_.push_back(expr))) {
+    }
+  }
+  if (OB_FAIL(ret) || filters.empty()) {
+  } else if (!ds.quals_.empty() && ds.table_meta_ != nullptr && ds.table_meta_->get_base_meta_info() != nullptr
+             && plan.get_stmt()->is_select_stmt() && !plan.get_optimizer_context().use_default_stat()
+             && !is_virtual_table(info.ref_table_id_)
+             && OB_FAIL(ObOptSelectivity::calc_selectivity_by_dynamic_sampling(plan.get_selectivity_ctx(), ds, sampled))) {
+  } else if (OB_FAIL(ObOptSelectivity::calculate_selectivity(plan.get_basic_table_metas(),
+             plan.get_selectivity_ctx(), filters, info.match_lookup_sel_, plan.get_predicate_selectivities()))) {
+  } else {
+    // One selective predicate bounds its conjunction even when column
+    // correlations make a product of individual samples unreliable.
+    for (int64_t i = 0; OB_SUCC(ret) && i < sampled.count(); ++i) {
+      info.match_lookup_sel_ = std::min(info.match_lookup_sel_, sampled.at(i).sel_);
+      info.table_filter_sel_ = std::min(info.table_filter_sel_, info.match_lookup_sel_);
+      if (OB_FAIL(guard_sampled_match_binding(plan, *sampled.at(i).expr_))) {
+      }
+    }
+  }
+  return ret;
+}
+
 int ObJoinOrder::init_filter_selectivity(ObCostTableScanInfo &est_cost_info)
 {
   int ret = OB_SUCCESS;
@@ -1698,6 +1779,7 @@ int ObJoinOrder::init_filter_selectivity(ObCostTableScanInfo &est_cost_info)
                                                              est_cost_info.table_filters_,
                                                              est_cost_info.table_filter_sel_,
                                                              plan->get_predicate_selectivities()))) {
+  } else if (OB_FAIL(estimate_match_lookup_fraction(*plan, est_cost_info))) {
   }
   return ret;
 }

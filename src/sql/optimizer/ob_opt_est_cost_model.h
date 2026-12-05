@@ -206,6 +206,7 @@ struct ObCostTableScanInfo
      pushdown_prefix_filter_sel_(1.0),
      postfix_filter_sel_(1.0),
      table_filter_sel_(1.0),
+     match_lookup_sel_(1.0),
      join_filter_sel_(1.0),
      logical_query_range_row_count_(0.0),
      phy_query_range_row_count_(0.0),
@@ -267,6 +268,7 @@ struct ObCostTableScanInfo
   double pushdown_prefix_filter_sel_;
   double postfix_filter_sel_;
   double table_filter_sel_;
+  double match_lookup_sel_; // Fraction of primary rows reaching directed MATCH lookups.
   double join_filter_sel_;
   double logical_query_range_row_count_;// Estimated number of rows contained in the extracted query range (logical)
   double phy_query_range_row_count_;// Estimated number of rows contained in the extracted query range (physical)
@@ -718,7 +720,7 @@ public:
                                    bool is_get,
                                    double &cost);
 
-  double cost_quals(double rows, const ObIArray<ObRawExpr *> &quals, bool need_scale = true, bool table_filter = false);
+  double cost_quals(double rows, const ObIArray<ObRawExpr *> &quals, bool need_scale = true, double match_lookup_sel = -1.0);
   int cost_one_qual(const ObRawExpr *qual, double &cost);
   double cost_comparisions(double rows, const ObIArray<ObRawExpr *> &exprs, bool need_scale = true);
 

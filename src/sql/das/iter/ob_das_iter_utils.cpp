@@ -911,6 +911,29 @@ int ObDASIterUtils::create_partition_scan_tree(storage::ObTableScanParam &scan_p
  *                                          /                   \
  *                            data_table(ObDASScanCtDef)   rowkey_vid(ObDASScanCtDef)
  */
+// The root normally consumes VIDs through one or two lookup iterators. When
+// the primary scan itself can supply a complete result, return those rows at
+// this boundary, leaving the ordinary lookup tree intact for graph searches.
+class PrimaryVectorLookupIter final : public ObDASLocalLookupIter
+{
+public:
+  ObDASHNSWScanIter *vector_scan_ = nullptr;
+protected:
+  int inner_get_next_row() override
+  {
+    int64_t count = 0;
+    bool handled = false;
+    int ret = vector_scan_->try_primary_topk(*output_, 1, false, count, handled);
+    return ret != OB_SUCCESS || handled ? ret : ObDASLocalLookupIter::inner_get_next_row();
+  }
+  int inner_get_next_rows(int64_t &count, int64_t capacity) override
+  {
+    bool handled = false;
+    int ret = vector_scan_->try_primary_topk(*output_, capacity, true, count, handled);
+    return ret != OB_SUCCESS || handled ? ret : ObDASLocalLookupIter::inner_get_next_rows(count, capacity);
+  }
+};
+
 int ObDASIterUtils::create_local_lookup_sub_tree(ObTableScanParam &scan_param,
                                                  common::ObIAllocator &alloc,
                                                  const ObDASBaseCtDef *index_ctdef,
@@ -925,7 +948,8 @@ int ObDASIterUtils::create_local_lookup_sub_tree(ObTableScanParam &scan_param,
                                                  const ObTabletID &lookup_tablet_id,
                                                  ObDASIter *index_table_sub_tree,
                                                  ObDASIter *&iter_tree,
-                                                 int64_t batch_row_count)
+                                                 int64_t batch_row_count,
+                                                 ObDASHNSWScanIter *primary_vector_scan)
 {
   int ret = OB_SUCCESS;
 
@@ -987,7 +1011,17 @@ int ObDASIterUtils::create_local_lookup_sub_tree(ObTableScanParam &scan_param,
     lookup_param.default_batch_row_count_ = batch_row_count;
 
     ObDASLocalLookupIter *lookup_iter = nullptr;
-    if (OB_FAIL(create_das_iter(alloc, lookup_param, lookup_iter))) {
+    if (primary_vector_scan != nullptr) {
+      PrimaryVectorLookupIter *primary_lookup = nullptr;
+      if (OB_FAIL(create_das_iter(alloc, lookup_param, primary_lookup))) {
+      } else {
+        primary_lookup->vector_scan_ = primary_vector_scan;
+        lookup_iter = primary_lookup;
+      }
+    } else {
+      ret = create_das_iter(alloc, lookup_param, lookup_iter);
+    }
+    if (OB_FAIL(ret)) {
     } else if (OB_FAIL(create_iter_children_array(2, alloc, lookup_iter))) {
     } else {
       lookup_iter->get_children()[0] = index_table_sub_tree;
@@ -3698,6 +3732,9 @@ int ObDASIterUtils::create_vec_hnsw_lookup_tree(ObTableScanParam &scan_param,
     }
 
     // optional: create aux local lookup iter and local lookup iter
+    ObDASHNSWScanIter *primary_vector_scan = !need_index_back && !need_func_cache_lookup
+        && with_other_idx_scan && inv_idx_iter != nullptr && inv_idx_iter->get_type() == DAS_ITER_SCAN
+        ? hnsw_scan_iter : nullptr;
     if (OB_FAIL(ret)) {
     } else if (batch_count == 0) {
       ret = OB_ERR_UNEXPECTED;
@@ -3708,7 +3745,7 @@ int ObDASIterUtils::create_vec_hnsw_lookup_tree(ObTableScanParam &scan_param,
       } else if (OB_FAIL(create_local_lookup_sub_tree(
                      scan_param, alloc, vec_aux_ctdef, vec_aux_rtdef, data_table_ctdef, data_table_rtdef,
                      attach_ctdef, attach_rtdef, related_tablet_ids, trans_desc, snapshot,
-                     related_tablet_ids.lookup_tablet_id_, hnsw_scan_iter, iter_tree, batch_count))) {
+                     related_tablet_ids.lookup_tablet_id_, hnsw_scan_iter, iter_tree, batch_count, primary_vector_scan))) {
       }
     } else {
       ObDASIter *aux_lookup_iter = nullptr;
@@ -3716,12 +3753,13 @@ int ObDASIterUtils::create_vec_hnsw_lookup_tree(ObTableScanParam &scan_param,
       if (OB_FAIL(create_local_lookup_sub_tree(scan_param, alloc, vec_aux_ctdef, vec_aux_rtdef, vid_rowkey_ctdef,
                                                 vid_rowkey_rtdef, nullptr, nullptr, related_tablet_ids, trans_desc,
                                                 snapshot, related_tablet_ids.vid_rowkey_tablet_id_, hnsw_scan_iter,
-                                                aux_lookup_iter, batch_count))) {
+                                                aux_lookup_iter, batch_count,
+                                                hnsw_scan_iter->enable_using_simplified_scan() && vec_aux_ctdef->access_pk_ ? primary_vector_scan : nullptr))) {
       } else if (hnsw_scan_iter->enable_using_simplified_scan() && vec_aux_ctdef->access_pk_) {
         iter_tree = aux_lookup_iter;
       } else if (OB_FAIL(create_local_lookup_sub_tree(scan_param, alloc, aux_lookup_ctdef, aux_lookup_rtdef, data_table_ctdef, data_table_rtdef,
                                                       attach_ctdef, attach_rtdef, related_tablet_ids, trans_desc, snapshot,
-                                                      related_tablet_ids.lookup_tablet_id_, aux_lookup_iter, iter_tree, batch_count))) {
+                                                      related_tablet_ids.lookup_tablet_id_, aux_lookup_iter, iter_tree, batch_count, primary_vector_scan))) {
       }
     }
 

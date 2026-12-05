@@ -18,6 +18,7 @@
 #include "sql/optimizer/ob_log_table_scan.h"
 #include <inttypes.h>
 #include "sql/optimizer/ob_log_join.h"
+#include "sql/resolver/ddl/ob_explain_stmt.h"
 #include "data_plane/access/ob_tablet_split_type.h"
 #include "query/vector/ob_vector_index_util.h"
 #include "sql/das/ob_domain_id.h"
@@ -574,7 +575,8 @@ int ObLogTableScan::generate_access_exprs()
     }
 
     if (OB_SUCC(ret)) {
-      if (OB_FAIL(add_mapping_columns_for_vt(access_exprs_))) {
+      if (OB_FAIL(prepare_shared_filter_projection())) {
+      } else if (OB_FAIL(add_mapping_columns_for_vt(access_exprs_))) {
       } else {
       }
     }
@@ -582,6 +584,76 @@ int ObLogTableScan::generate_access_exprs()
   return ret;
 }
 
+
+// A shared base scan must also project vector columns consumed in sibling query blocks.
+int ObLogTableScan::prepare_shared_filter_projection()
+{
+  int ret = OB_SUCCESS;
+  auto &opt = get_plan()->get_optimizer_context();
+  ObDMLStmt *root = opt.get_root_stmt();
+  if (root != nullptr && root->is_explain_stmt()) {
+    root = static_cast<ObExplainStmt *>(root)->get_explain_query_stmt();
+  }
+  if ((!is_vec_idx_scan_pre_filter() && !has_func_lookup()) || use_index_merge()
+      || root == nullptr || !root->is_select_stmt()) {
+    return ret;
+  }
+  ObSEArray<ObSelectStmt *, 16> blocks;
+  ObSEArray<uint64_t, 4> vector_ids;
+  int64_t scans = 0;
+  if (OB_FAIL(blocks.push_back(static_cast<ObSelectStmt *>(root)))) {
+  }
+  for (int64_t j = 0; OB_SUCC(ret) && j < blocks.count() && blocks.count() <= 128; ++j) {
+    ObSelectStmt *stmt = blocks.at(j);
+    ObSEArray<ObSelectStmt *, 8> children;
+    if (OB_FAIL(stmt->get_child_stmts(children))) {
+    } else if (OB_FAIL(append_array_no_dup(blocks, children))) {
+    } else if (stmt->has_vec_approx()) {
+      bool matched = false;
+      for (int64_t i = 0; OB_SUCC(ret) && i < stmt->get_column_size(); ++i) {
+        const ColumnItem *item = stmt->get_column_item(i);
+        const TableItem *table = stmt->get_table_item_by_id(item->table_id_);
+        if (table != nullptr && table->is_basic_table() && table->ref_id_ == ref_table_id_
+            && item->expr_->get_result_type().is_collection_sql_type()
+            && !item->expr_->is_virtual_generated_column() && !item->expr_->is_hidden_column()) {
+          matched = true;
+          ret = add_var_to_array_no_dup(vector_ids, item->column_id_);
+        }
+      }
+      scans += matched;
+    }
+  }
+  if (OB_SUCC(ret) && scans > 1 && !vector_ids.empty() && vector_ids.count() <= 8 && blocks.count() <= 128) {
+    const ObTableSchema *schema = nullptr;
+    if (OB_FAIL(opt.get_sql_schema_guard()->get_table_schema(ref_table_id_, schema))) {
+    } else if (OB_ISNULL(schema)) {
+      ret = OB_ERR_UNEXPECTED;
+    }
+    for (int64_t i = 0; OB_SUCC(ret) && i < vector_ids.count(); ++i) {
+      const uint64_t id = vector_ids.at(i);
+      bool found = false;
+      for (int64_t j = 0; !found && j < access_exprs_.count(); ++j) {
+        const auto *expr = access_exprs_.at(j);
+        found = expr->is_column_ref_expr() && static_cast<const ObColumnRefRawExpr *>(expr)->get_column_id() == id;
+      }
+      if (!found) {
+        ObColumnRefRawExpr *col = nullptr;
+        const auto *cs = schema->get_column_schema(id);
+        if (OB_ISNULL(cs)) {
+          ret = OB_ERR_UNEXPECTED;
+        } else if (cs->is_virtual_generated_column() || cs->is_hidden()) {
+          // Virtual columns require their resolved defining expression.
+        } else if (OB_FAIL(build_column_expr(opt.get_expr_factory(), *cs, col))) {
+        } else {
+          col->set_ref_id(table_id_, id);
+          ret = access_exprs_.push_back(col);
+        }
+      }
+    }
+    shared_filter_projection_ = OB_SUCC(ret);
+  }
+  return ret;
+}
 
 int ObLogTableScan::replace_gen_col_op_exprs(ObRawExprReplacer &replacer)
 {
@@ -1539,6 +1611,19 @@ int ObLogTableScan::get_plan_item_info(PlanText &plan_text,
     if (OB_SUCC(ret) && has_func_lookup()) {
       if (OB_FAIL(BUF_PRINTF(", "))) {
       } else if (OB_FAIL(BUF_PRINTF("has_functional_lookup=true"))) {
+      }
+      // A data-first plan probes (token, document id) in these inverted indexes.
+      // Keep the table access operator and expose the subsequent point lookup.
+      for (int64_t i = 0; OB_SUCC(ret) && i < lookup_tr_infos_.count(); ++i) {
+        const ObTableSchema *schema = nullptr;
+        ObString name;
+        if (OB_FAIL(get_plan()->get_optimizer_context().get_sql_schema_guard()
+                    ->get_table_schema(lookup_tr_infos_.at(i).inv_idx_tid_, schema))) {
+        } else if (OB_ISNULL(schema)) {
+          ret = OB_ERR_UNEXPECTED;
+        } else if (OB_FAIL(schema->get_index_name(name))) {
+        } else if (OB_FAIL(BUF_PRINTF(", fulltext_point_lookup(%.*s)", name.length(), name.ptr()))) {
+        }
       }
     }
 

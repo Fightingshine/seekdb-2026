@@ -155,6 +155,7 @@ public:
   bool skip_delta_buffer_;
 };
 class ObSimpleMaxHeap;
+class PrimaryVectorTopK;
 
 class ObHnswSimpleCmpInfo
 {
@@ -338,6 +339,8 @@ public:
   }
 
   uint64_t adjust_batch_count(bool is_vectored, uint64_t batch_count);
+  int try_primary_topk(const ExprFixedArray &output, int64_t capacity, bool batched,
+                       int64_t &count, bool &handled);
   bool enable_using_simplified_scan() { return need_save_distance_result(); }
   inline bool has_func_lookup() {return OB_NOT_NULL(func_lookup_iter_) && OB_NOT_NULL(func_lookup_ctdef_) && OB_NOT_NULL(func_lookup_rtdef_);}
 protected:
@@ -352,6 +355,11 @@ protected:
   virtual int inner_get_next_rows(int64_t &count, int64_t capacity) override;
 
 private:
+  int prepare_primary_topk(const ExprFixedArray &output, bool batched);
+  int next_prefilter_rows(int64_t &count, int64_t capacity, bool batched);
+  void reset_primary_topk();
+  PrimaryVectorTopK *primary_topk_ = nullptr;
+  bool primary_topk_checked_ = false;
   int reuse_pre_filter_by_type();
   int build_rowkey_vid_range();
   int init_rel_map(ObPluginVectorIndexAdaptor* adaptor);

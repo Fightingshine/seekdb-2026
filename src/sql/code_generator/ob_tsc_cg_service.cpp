@@ -356,6 +356,8 @@ int ObTscCgService::generate_table_param(const ObLogTableScan &op,
   } else if (table_schema->get_semistruct_encoding_type().is_enable_semistruct_encoding() && FALSE_IT(scan_ctdef.table_param_.set_is_enable_semistruct_encoding(true))) {
   } else if (FALSE_IT(scan_ctdef.table_param_.set_is_partition_table(table_schema->is_partitioned_table()))) {
   } else if (OB_FAIL(extract_das_output_column_ids(op, scan_ctdef, *table_schema, cg_ctx, tsc_out_cols))) {
+  } else if (scan_ctdef.shared_filter_slot_ != 0
+             && OB_FAIL(append_array_no_dup(tsc_out_cols, scan_ctdef.access_column_ids_))) {
   }
 
   if (OB_FAIL(ret)) {
@@ -1060,6 +1062,15 @@ int ObTscCgService::generate_das_scan_ctdef(const ObLogTableScan &op,
   int ret = OB_SUCCESS;
   ObArray<ObExpr *> domain_id_expr;
   ObArray<uint64_t> domain_id_col_ids;
+
+  if (op.has_shared_filter_projection() && scan_ctdef.ref_table_id_ == op.get_ref_table_id()
+      && !cg_ctx.is_func_lookup_ && (scan_ctdef.ir_scan_type_ == OB_NOT_A_SPEC_SCAN
+          || scan_ctdef.ir_scan_type_ == OB_IR_INV_IDX_SCAN || scan_ctdef.ir_scan_type_ == OB_VEC_FILTER_SCAN)) {
+    if (shared_filter_slot_ == 0) {
+      shared_filter_slot_ = ++cg_.phy_plan_->get_next_expr_id();
+    }
+    scan_ctdef.shared_filter_slot_ = shared_filter_slot_;
+  }
 
   // 1. add basic column
   if (OB_FAIL(generate_access_ctdef(op, cg_ctx, scan_ctdef, domain_id_expr, domain_id_col_ids, has_rowscn))) {

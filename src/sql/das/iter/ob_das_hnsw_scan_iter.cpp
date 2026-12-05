@@ -16,6 +16,7 @@
 
 #define USING_LOG_PREFIX SQL_DAS
 #include "rust/config.h"
+#include "sql/engine/basic/ob_chunk_datum_store.h"
 #include "lib/worker.h"
 #include "sql/das/iter/ob_das_hnsw_scan_iter.h"
 #include "share/rc/ob_server_runtime.h"
@@ -44,6 +45,284 @@ namespace sql
 {
 
 
+class PrimaryVectorTopK
+{
+public:
+  using Row = ObChunkDatumStore::StoredRow;
+  struct Entry {
+    double distance_;
+    int64_t ordinal_;
+    int null_order_;
+    Row *row_;
+    int64_t buffer_len_;
+    bool operator<(const Entry &other) const
+    {
+      return null_order_ != other.null_order_ ? null_order_ < other.null_order_
+          : (distance_ < other.distance_ || (distance_ == other.distance_ && ordinal_ < other.ordinal_));
+    }
+  };
+  struct Key {
+    Key *next_;
+    Row row_;
+  };
+
+  // Save only primary keys for the possible handoff. Payloads are held only
+  // for the K winners; repeated heap replacements reuse their buffers.
+  int save_key(const ExprFixedArray &keys, ObEvalCtx &ctx)
+  {
+    int ret = OB_SUCCESS;
+    int64_t size = 0;
+    char *buf = nullptr;
+    Key *key = nullptr;
+    Row *row = nullptr;
+    if (OB_FAIL(ObChunkDatumStore::Block::row_store_size(keys, ctx, size))) {
+    } else if (OB_ISNULL(buf = static_cast<char *>(keys_.alloc(sizeof(Key *) + size)))) {
+      ret = OB_ALLOCATE_MEMORY_FAILED;
+    } else if (OB_FAIL(Row::build(row, keys, ctx, buf + sizeof(Key *), size))) {
+    } else {
+      key = reinterpret_cast<Key *>(buf);
+      key->next_ = nullptr;
+      *tail_ = key;
+      tail_ = &key->next_;
+      ++seen_;
+    }
+    return ret;
+  }
+
+  int consider(double distance, int null_order, int64_t limit, const ExprFixedArray &output,
+               ObEvalCtx &ctx, ObIAllocator &alloc)
+  {
+    int ret = OB_SUCCESS;
+    Entry incoming{distance, seen_, null_order, nullptr, 0};
+    if (size_ < limit || incoming < heap_[0]) {
+      int64_t bytes = 0;
+      if (size_ == limit) {
+        std::pop_heap(heap_, heap_ + size_);
+        --size_;
+        incoming.row_ = heap_[size_].row_;
+        incoming.buffer_len_ = heap_[size_].buffer_len_;
+      }
+      if (OB_FAIL(ObChunkDatumStore::Block::row_store_size(output, ctx, bytes))) {
+      } else if (bytes > incoming.buffer_len_) {
+        incoming.buffer_len_ = std::max(bytes, incoming.buffer_len_ * 2);
+        if (OB_ISNULL(incoming.row_ = static_cast<Row *>(alloc.alloc(incoming.buffer_len_)))) {
+          ret = OB_ALLOCATE_MEMORY_FAILED;
+        }
+      }
+      if (OB_SUCC(ret) && OB_SUCC(Row::build(incoming.row_, output, ctx,
+                   reinterpret_cast<char *>(incoming.row_), incoming.buffer_len_))) {
+        heap_[size_++] = incoming;
+        std::push_heap(heap_, heap_ + size_);
+      }
+    }
+    return ret;
+  }
+
+  static void restore(const Row &row, const ExprFixedArray &exprs, ObEvalCtx &ctx)
+  {
+    for (int64_t i = 0; i < exprs.count(); ++i) {
+      ObExpr *expr = exprs.at(i);
+      expr->locate_expr_datum(ctx) = row.cells()[i];
+      expr->set_evaluated_projected(ctx);
+    }
+  }
+
+  ObArenaAllocator keys_{"VecPrefKeys"};
+  const ExprFixedArray *key_exprs_ = nullptr;
+  Key *head_ = nullptr;
+  Key **tail_ = &head_;
+  Entry *heap_ = nullptr;
+  int64_t size_ = 0;
+  int64_t seen_ = 0;
+  int64_t pos_ = 0;
+  bool complete_ = false;
+};
+
+void ObDASHNSWScanIter::reset_primary_topk()
+{
+  if (primary_topk_ != nullptr) {
+    primary_topk_->~PrimaryVectorTopK();
+    primary_topk_ = nullptr;
+  }
+  primary_topk_checked_ = false;
+}
+
+int ObDASHNSWScanIter::next_prefilter_rows(int64_t &count, int64_t capacity, bool batched)
+{
+  int ret = OB_SUCCESS;
+  count = 0;
+  if (primary_topk_ != nullptr && primary_topk_->head_ != nullptr) {
+    // Replay just the consumed keys into the existing VID/bitmap builder,
+    // then continue the open storage scan at its current snapshot and offset.
+    ObEvalCtx &ctx = *vec_aux_rtdef_->eval_ctx_;
+    ObEvalCtx::BatchInfoScopeGuard guard(ctx);
+    guard.set_batch_size(capacity);
+    while (OB_SUCC(ret) && count < capacity && primary_topk_->head_ != nullptr) {
+      auto *key = primary_topk_->head_;
+      guard.set_batch_idx(count);
+      PrimaryVectorTopK::restore(key->row_, *primary_topk_->key_exprs_, ctx);
+      primary_topk_->head_ = key->next_;
+      ++count;
+    }
+  } else if (batched) {
+    ret = inv_idx_scan_iter_->get_next_rows(count, capacity);
+  } else {
+    ret = inv_idx_scan_iter_->get_next_row();
+    count = ret == OB_SUCCESS ? 1 : 0;
+  }
+  return ret;
+}
+
+int ObDASHNSWScanIter::prepare_primary_topk(const ExprFixedArray &output, bool batched)
+{
+  int ret = OB_SUCCESS;
+  primary_topk_checked_ = true;
+  if (!is_pre_filter() || is_primary_pre_with_rowkey_with_filter_ || !adaptive_ctx_.is_primary_index_
+      || is_hybrid_ || is_ipivf() || is_hnsw_bq() || has_func_lookup()
+      || vec_aux_ctdef_->relevance_col_cnt_ != 0 || search_param_.similarity_threshold_ != 0
+      || sort_ctdef_ == nullptr || sort_ctdef_->sort_exprs_.count() != 1 || sort_ctdef_->fetch_with_ties_
+      || !sort_ctdef_->sort_collations_.at(0).is_ascending_ || distance_calc_ == nullptr || search_vec_ == nullptr
+      || !limit_param_.is_valid() || limit_param_.limit_ <= 0 || idx_iter_first_scan_
+      || pre_scan_param_->scan_flag_.is_reverse_scan() || pre_scan_param_->key_ranges_.count() > 1
+      || inv_idx_scan_iter_->get_type() != DAS_ITER_SCAN || output.empty()) {
+    return ret;
+  }
+  const auto &scan = *static_cast<const ObDASScanCtDef *>(vec_aux_ctdef_->get_inv_idx_scan_ctdef());
+  ObExpr *column = distance_calc_->args_[distance_calc_->args_[0] == search_vec_ ? 1 : 0];
+  const ObDASScanCtDef *pk = nullptr;
+  ObDASScanRtDef *pk_rtdef = nullptr;
+  bool covered = column->type_ == T_REF_COLUMN && has_exist_in_array(scan.result_output_, column);
+  for (int64_t i = 0; covered && i < output.count(); ++i) {
+    covered = has_exist_in_array(scan.result_output_, output.at(i));
+  }
+  if (data_filter_ctdef_ != nullptr) {
+    for (int64_t i = 0; covered && i < data_filter_ctdef_->pd_expr_spec_.pushdown_filters_.count(); ++i) {
+      covered = has_exist_in_array(scan.pd_expr_spec_.pushdown_filters_,
+                                   data_filter_ctdef_->pd_expr_spec_.pushdown_filters_.at(i));
+    }
+  }
+  if (!covered) {
+    return ret;
+  } else if (OB_FAIL(get_ctdef_with_rowkey_exprs(pk, pk_rtdef))) {
+    return ret;
+  }
+  for (int64_t i = 0; i < pk->rowkey_exprs_.count(); ++i) {
+    if (!has_exist_in_array(scan.result_output_, pk->rowkey_exprs_.at(i))) {
+      return ret;
+    }
+  }
+  ObEvalCtx &ctx = *vec_aux_rtdef_->eval_ctx_;
+  ObExprVectorDistance::ObVecDisType metric;
+  ObString query;
+  // The SQL LIMIT operator consumes the offset. As with the index path, the
+  // scan returns offset + limit rows in order.
+  const int64_t limit = std::min<int64_t>(MAX_HNSW_BRUTE_FORCE_SIZE, limit_param_.limit_ + limit_param_.offset_);
+  const int null_order = sort_ctdef_->sort_collations_.at(0).null_pos_ == NULL_FIRST ? -1 : 1;
+  const int64_t batch_size = batched ? std::max<int64_t>(1, ctx.max_batch_size_) : 1;
+  if (OB_FAIL(ObDasVecScanUtils::get_distance_expr_type(*distance_calc_, ctx, metric))) {
+    return ret == OB_NOT_SUPPORTED ? OB_SUCCESS : ret;
+  } else if (OB_FAIL(ObDasVecScanUtils::get_real_search_vec(vec_op_alloc_, sort_rtdef_, search_vec_, query))) {
+  } else if (query.length() != dim_ * sizeof(float)) {
+    ret = OB_ERR_INVALID_VECTOR_DIM;
+  } else if (OB_ISNULL(primary_topk_ = OB_NEWx(PrimaryVectorTopK, &vec_op_alloc_))) {
+    ret = OB_ALLOCATE_MEMORY_FAILED;
+  } else if (OB_ISNULL(primary_topk_->heap_ = static_cast<PrimaryVectorTopK::Entry *>(
+                     vec_op_alloc_.alloc(sizeof(PrimaryVectorTopK::Entry) * limit)))) {
+    ret = OB_ALLOCATE_MEMORY_FAILED;
+  } else {
+    auto &top = *primary_topk_;
+    top.key_exprs_ = &pk->rowkey_exprs_;
+    ObEvalCtx::BatchInfoScopeGuard guard(ctx);
+    bool end = false;
+    while (OB_SUCC(ret) && !end && top.seen_ <= MAX_HNSW_BRUTE_FORCE_SIZE) {
+      int64_t count = 0;
+      inv_idx_scan_iter_->clear_evaluated_flag();
+      if (batched) {
+        ret = inv_idx_scan_iter_->get_next_rows(count, batch_size);
+      } else {
+        ret = inv_idx_scan_iter_->get_next_row();
+        count = ret == OB_SUCCESS ? 1 : 0;
+      }
+      if (ret == OB_ITER_END) {
+        end = true;
+        ret = OB_SUCCESS;
+      }
+      guard.set_batch_size(count);
+      for (int64_t i = 0; OB_SUCC(ret) && i < count; ++i) {
+        guard.set_batch_idx(i);
+        ObDatum &datum = column->locate_expr_datum(ctx);
+        if (OB_FAIL(top.save_key(*top.key_exprs_, ctx))) {
+        } else if (datum.is_null() || top.seen_ > MAX_HNSW_BRUTE_FORCE_SIZE) {
+        } else {
+          ObEvalCtx::TempAllocGuard tmp(ctx);
+          ObString vector = datum.get_string();
+          double distance = 0;
+          if (OB_FAIL(ObTextStringHelper::read_real_string_data(*exec_ctx_, &tmp.get_allocator(), ObLongTextType,
+                                CS_TYPE_BINARY, column->obj_meta_.has_lob_header(), vector))) {
+          } else if (vector.length() != query.length()) {
+            ret = OB_ERR_INVALID_VECTOR_DIM;
+          } else if (OB_FAIL(ObExprVectorDistance::DisFunc<float>::distance_funcs[static_cast<int64_t>(metric)](
+                       reinterpret_cast<const float *>(vector.ptr()), reinterpret_cast<const float *>(query.ptr()),
+                       dim_, distance))) {
+            if (ret == OB_ERR_NULL_VALUE) {
+              ret = top.consider(0.0, null_order, limit, output, ctx, vec_op_alloc_);
+            }
+          } else {
+            if (distance_calc_->type_ == T_FUN_SYS_NEGATIVE_INNER_PRODUCT && distance != 0.0) {
+              distance = -distance;
+            }
+            ret = top.consider(distance, 0, limit, output, ctx, vec_op_alloc_);
+          }
+        }
+      }
+    }
+    if (OB_SUCC(ret)) {
+      top.complete_ = end && top.seen_ <= MAX_HNSW_BRUTE_FORCE_SIZE;
+      if (top.complete_) {
+        std::sort_heap(top.heap_, top.heap_ + top.size_);
+        top.keys_.reset();
+        top.head_ = nullptr;
+      }
+      LOG_DEBUG("primary vector prefilter", "exact", top.complete_, "candidates", top.seen_, K(limit));
+    }
+  }
+  return ret;
+}
+
+int ObDASHNSWScanIter::try_primary_topk(const ExprFixedArray &output, int64_t capacity, bool batched,
+                                       int64_t &count, bool &handled)
+{
+  int ret = OB_SUCCESS;
+  handled = false;
+  if (!primary_topk_checked_ && OB_FAIL(prepare_primary_topk(output, batched))) {
+  } else if (primary_topk_ != nullptr && primary_topk_->complete_) {
+    handled = true;
+    auto &top = *primary_topk_;
+    count = std::min(capacity, top.size_ - top.pos_);
+    if (count == 0) {
+      ret = OB_ITER_END;
+    } else {
+      ObEvalCtx &ctx = *vec_aux_rtdef_->eval_ctx_;
+      ObEvalCtx::BatchInfoScopeGuard guard(ctx);
+      guard.set_batch_size(count);
+      for (int64_t i = 0; OB_SUCC(ret) && i < count; ++i) {
+        guard.set_batch_idx(i);
+        auto &entry = top.heap_[top.pos_++];
+        PrimaryVectorTopK::restore(*entry.row_, output, ctx);
+        ObDatum &result = distance_calc_->locate_datum_for_write(ctx);
+        if (entry.null_order_ != 0) {
+          result.set_null();
+        } else {
+          result.set_double(entry.distance_);
+        }
+        distance_calc_->set_evaluated_flag(ctx);
+        distance_calc_->set_evaluated_projected(ctx);
+      }
+    }
+  }
+  return ret;
+}
+
 int ObDASHNSWScanIter::reuse_pre_filter_by_type()
 {
   int ret = OB_SUCCESS;
@@ -58,6 +337,7 @@ int ObDASHNSWScanIter::reuse_pre_filter_by_type()
 int ObDASHNSWScanIter::do_table_scan()
 {
   int ret = OB_SUCCESS;
+  reset_primary_topk();
 
   if (!is_primary_pre_with_rowkey_with_filter_) {
     if (is_pre_filter() || is_in_filter()) {
@@ -109,6 +389,7 @@ int ObDASHNSWScanIter::build_rowkey_vid_range()
 int ObDASHNSWScanIter::rescan()
 {
   int ret = OB_SUCCESS;
+  reset_primary_topk();
   if (!is_primary_pre_with_rowkey_with_filter_) {
     if (is_pre_filter() || is_in_filter()) {
       if (OB_NOT_NULL(inv_idx_scan_iter_) && OB_FAIL(inv_idx_scan_iter_->rescan())) {
@@ -200,7 +481,8 @@ int ObDASHNSWScanIter::inner_init(ObDASIterParam &param)
 
     if (OB_SUCC(ret) && OB_NOT_NULL(sort_ctdef_) && OB_NOT_NULL(sort_rtdef_)) {
       if (OB_FAIL(ObDasVecScanUtils::init_limit(vec_aux_ctdef_, vec_aux_rtdef_, sort_ctdef_, sort_rtdef_, limit_param_))) {
-      } else if (limit_param_.offset_ + limit_param_.limit_ > MAX_VSAG_QUERY_RES_SIZE) {
+      } else if (limit_param_.offset_ > MAX_VSAG_QUERY_RES_SIZE
+                 || limit_param_.limit_ > MAX_VSAG_QUERY_RES_SIZE - limit_param_.offset_) {
         ret = OB_NOT_SUPPORTED;
         LOG_USER_WARN(OB_NOT_SUPPORTED, "query size (limit + offset) is more than 16384");
       } else if (!is_hybrid_ && OB_FAIL(ObDasVecScanUtils::init_sort(
@@ -283,6 +565,7 @@ int ObDASHNSWScanIter::reuse_func_lookup_iter()
 int ObDASHNSWScanIter::inner_reuse()
 {
   int ret = OB_SUCCESS;
+  reset_primary_topk();
   int tmp_ret = OB_SUCCESS;
 
   if (!idx_iter_first_scan_ && OB_NOT_NULL(inv_idx_scan_iter_) && OB_FAIL(inv_idx_scan_iter_->reuse())) {
@@ -350,6 +633,7 @@ int ObDASHNSWScanIter::inner_reuse()
 int ObDASHNSWScanIter::inner_release()
 {
   int ret = OB_SUCCESS;
+  reset_primary_topk();
   int tmp_ret = OB_SUCCESS;
 
   if (OB_NOT_NULL(inv_idx_scan_iter_) && OB_FAIL(inv_idx_scan_iter_->release())) {
@@ -2098,8 +2382,9 @@ int ObDASHNSWScanIter::get_vid_from_idx_filter(
     if (!is_vectorized) {
       for (int i = 0; OB_SUCC(ret) && i < batch_row_count && !index_end; ++i) {
         ObRowkey *rowkey;
+        int64_t count = 0;
         inv_idx_scan_iter_->clear_evaluated_flag();
-        if (OB_FAIL(inv_idx_scan_iter_->get_next_row())) {
+        if (OB_FAIL(next_prefilter_rows(count, 1, false))) {
           ret = OB_ITER_END == ret ? OB_SUCCESS : ret;
           index_end = true;
         } else if (OB_FAIL(get_rowkey(*ada_ctx->get_tmp_allocator(), rowkey))) {
@@ -2110,7 +2395,7 @@ int ObDASHNSWScanIter::get_vid_from_idx_filter(
       adaptive_ctx_.pre_scan_row_cnt_ += batch_row_count;
     } else {
       int64_t scan_row_cnt = 0;
-      if (OB_FAIL(inv_idx_scan_iter_->get_next_rows(scan_row_cnt, batch_row_count))) {
+      if (OB_FAIL(next_prefilter_rows(scan_row_cnt, batch_row_count, true))) {
         if (OB_ITER_END != ret) {
         }
         index_end = true;
@@ -2279,8 +2564,9 @@ int ObDASHNSWScanIter::get_pk_increment_from_idx_filter(
     if (!is_vectorized) {
       for (int i = 0; OB_SUCC(ret) && i < batch_row_count && !index_end; ++i) {
         int64_t vid = 0;
+        int64_t count = 0;
         inv_idx_scan_iter_->clear_evaluated_flag();
-        if (OB_FAIL(inv_idx_scan_iter_->get_next_row())) {
+        if (OB_FAIL(next_prefilter_rows(count, 1, false))) {
           ret = OB_ITER_END == ret ? OB_SUCCESS : ret;
           index_end = true;
         } else if (if_add_relevance && OB_FAIL(get_relevance(vec_op_alloc_, relevance_record))) {
@@ -2316,7 +2602,7 @@ int ObDASHNSWScanIter::get_pk_increment_from_idx_filter(
       }
     } else {
       int64_t scan_row_cnt = 0;
-      if (OB_FAIL(inv_idx_scan_iter_->get_next_rows(scan_row_cnt, batch_row_count))) {
+      if (OB_FAIL(next_prefilter_rows(scan_row_cnt, batch_row_count, true))) {
         if (OB_ITER_END != ret) {
         }
         index_end = true;

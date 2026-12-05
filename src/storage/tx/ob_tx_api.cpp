@@ -376,10 +376,18 @@ int ObTransService::rollback_tx(ObTxDesc &tx, const int64_t expire_ts)
       break;
     case ObTxDesc::State::ACTIVE:
     case ObTxDesc::State::IMPLICIT_ACTIVE:
-      tx.state_ = ObTxDesc::State::IN_TERMINATE;
       tx.abort_cause_ = OB_TRANS_ROLLBACKED;
+      if (!tx.has_write_state()) {
+        // No writer can attach while we hold the descriptor lock. There is no
+        // write context to abort or wait for, so finish in this critical section.
+        tx.state_ = ObTxDesc::State::ROLLED_BACK;
+        tx.finish_ts_ = ObClockGenerator::getClock();
+        tx_post_terminate_(tx);
+        break;
+      }
+      tx.state_ = ObTxDesc::State::IN_TERMINATE;
       need_finish_rollback = true;
-      need_wait_write_ctx = tx.has_write_state();
+      need_wait_write_ctx = true;
       if (OB_FAIL(abort_write_state_(tx))) {
         if (OB_TRANS_CTX_NOT_EXIST == ret) {
           // The write context can be reclaimed after an asynchronous abort

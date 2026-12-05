@@ -33,6 +33,7 @@ namespace sql
 {
 
 class ObDASScanCtDef;
+class SharedFilterRows;
 
 // DASScanIter is a wrapper class for storage iter, it doesn't require eval_ctx or exprs like other iters.
 struct ObDASScanIterParam : public ObDASIterParam
@@ -86,6 +87,13 @@ protected:
   virtual int inner_get_next_rows(int64_t &count, int64_t capacity) override;
 
 private:
+  int bind_shared_rows();
+  int read_shared_rows(int64_t &count, int64_t capacity);
+  const ObDASScanCtDef *scan_ctdef_ = nullptr;
+  SharedFilterRows *shared_rows_ = nullptr;
+  int64_t shared_pos_ = 0;
+  int64_t shared_not_null_ = -1;
+  uint8_t shared_map_[32];
   common::ObITabletScan *tsc_service_;
   common::ObNewRowIterator *result_;
   // must ensure the lifecycle of scan param is longer than scan iter.

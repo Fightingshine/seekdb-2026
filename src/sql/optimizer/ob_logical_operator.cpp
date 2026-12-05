@@ -3048,7 +3048,22 @@ int ObLogicalOperator::project_pruning_pre()
     PPDeps deps;
     if (OB_FAIL(check_output_dependance(table_scan->get_access_exprs(), deps))) {
     } else {
-      do_project_pruning(table_scan->get_access_exprs(), deps);
+      // The other readers of a shared filtered scan also consume its vector
+      // projection, even when this particular SQL branch does not.
+      if (table_scan->has_shared_filter_projection()) {
+        const auto &access = table_scan->get_access_exprs();
+        for (int64_t i = 0; OB_SUCC(ret) && i < access.count(); ++i) {
+          if (access.at(i)->is_column_ref_expr() && access.at(i)->get_result_type().is_collection_sql_type()) {
+            const auto *col = static_cast<const ObColumnRefRawExpr *>(access.at(i));
+            if (!col->is_hidden_column() && !col->is_virtual_generated_column()) {
+              ret = deps.add_member(i);
+            }
+          }
+        }
+      }
+      if (OB_SUCC(ret)) {
+        do_project_pruning(table_scan->get_access_exprs(), deps);
+      }
     }
     if (OB_SUCC(ret) && OB_FAIL(table_scan->index_back_check())) {
     } else { /* Do nothing */ }

@@ -156,7 +156,8 @@ private:
                                           const ObTabletID &lookup_tablet_id,
                                           ObDASIter *index_table_sub_tree,
                                           ObDASIter *&iter_tree,
-                                          const int64_t batch_row_count = ObDASLookupIterParam::LOCAL_LOOKUP_ITER_DEFAULT_BATCH_ROW_COUNT);
+                                          const int64_t batch_row_count = ObDASLookupIterParam::LOCAL_LOOKUP_ITER_DEFAULT_BATCH_ROW_COUNT,
+                                          ObDASHNSWScanIter *primary_vector_scan = nullptr);
                                         
   static int create_local_lookup_tree(ObTableScanParam &scan_param,
                                       common::ObIAllocator &alloc,

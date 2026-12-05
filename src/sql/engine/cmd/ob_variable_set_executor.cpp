@@ -124,8 +124,19 @@ int ObVariableSetExecutor::execute(ObExecContext &ctx, ObVariableSetStmt &stmt)
               ret = OB_ERR_UNEXPECTED;
               LOG_ERROR("when reach here, node.is_system_variable_ must be true", K(ret));
             } else {}
-          } else if (OB_ISNULL(expr_factory)) {
+          } else if (OB_ISNULL(expr_factory) || OB_ISNULL(node.value_expr_)) {
             ret = OB_ERR_UNEXPECTED;
+          } else if (node.is_system_variable_ && node.value_expr_->is_const_raw_expr()
+                     && (T_INT == node.value_expr_->get_expr_type()
+                         || T_UINT64 == node.value_expr_->get_expr_type()
+                         || T_VARCHAR == node.value_expr_->get_expr_type())
+                     && static_cast<const ObConstRawExpr *>(node.value_expr_)->get_value().get_meta() ==
+                         node.value_expr_->get_result_type().get_obj_meta()) {
+            // Resolved literals already have their execution representation. A
+            // parameter or a computed value still goes through expression evaluation.
+            if (OB_SUCC(ret = node.value_expr_->fast_check_status())) {
+              value_obj = static_cast<const ObConstRawExpr *>(node.value_expr_)->get_value();
+            }
           } else if (OB_FAIL(ObTransformPreProcess::transform_expr(*expr_factory,
                                                       *session,
                                                       node.value_expr_,
@@ -696,7 +707,8 @@ int ObVariableSetExecutor::cast_value(ObExecContext &ctx,
       ret = OB_ERR_UNEXPECTED;
       LOG_ERROR("invalid set scope", K(ret), K(var_node.set_scope_));
     }
-  } else if (ObNullType == in_val.get_type()) {
+  } else if (ObNullType == in_val.get_type() ||
+             (ob_is_integer_type(in_val.get_type()) && in_val.get_type() == sys_var.get_data_type())) {
     out_val = in_val;
   } else {
     DEFINE_CAST_CTX();

@@ -349,6 +349,7 @@ private:
                                  ObTableScanCtDef &tsc_ctdef,
                                  ObDASBaseCtDef *&root_ctdef);
 private:
+  uint32_t shared_filter_slot_ = 0;
   ObStaticEngineCG &cg_;
 };
 }  // namespace sql

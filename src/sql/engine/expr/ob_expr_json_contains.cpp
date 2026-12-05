@@ -69,49 +69,15 @@ int ObExprJsonContains::calc_result_typeN(ObExprResType &type,
 
 namespace
 {
-// Keep descriptor scratch bounded. Larger arrays and extended numeric or
-// temporal types use the full comparator and its conversion/error rules.
-struct FlatJsonValues
-{
-  static constexpr int64_t CAPACITY = 16;
-  common::json::FlatScalar entries_[CAPACITY];
-  int64_t count_ = -1;
-  const uint8_t *bytes_ = nullptr;
-
-  void decode(rust::Slice<const uint8_t> data, bool require_array)
-  {
-    bytes_ = data.data();
-    count_ = common::json::flat_json_scalars(data, require_array,
-        rust::Slice<common::json::FlatScalar>(entries_, CAPACITY));
-  }
-
-  bool contains(const FlatJsonValues &candidate) const
-  {
-    bool subset = true;
-    for (int64_t i = 0; subset && i < candidate.count_; ++i) {
-      const auto &needle = candidate.entries_[i];
-      bool found = false;
-      for (int64_t j = 0; !found && j < count_; ++j) {
-        const auto &item = entries_[j];
-        if (item.kind == needle.kind) {
-          if (item.kind == common::json::FlatScalarKind::String) {
-            found = item.length == needle.length
-                && 0 == MEMCMP(bytes_ + item.value, candidate.bytes_ + needle.value, item.length);
-          } else {
-            found = item.value == needle.value;
-          }
-        }
-      }
-      subset = found;
-    }
-    return subset;
-  }
-};
-
+// Only the candidate is decoded up front. Its cached offsets refer to the
+// bytes owned by query_ and never outlive that execution context.
 struct ContainsCandidate
 {
+  static constexpr int64_t CAPACITY = 16;
   std::optional<rust::Box<common::json::Query>> query_;
-  FlatJsonValues flat_;
+  common::json::FlatScalar entries_[CAPACITY];
+  rust::Slice<const uint8_t> bytes_;
+  int64_t count_ = -1;
   bool is_null_ = false;
   bool ready_ = false;
 };
@@ -149,33 +115,28 @@ int eval_contains_row(const ObExpr &expr, ObEvalCtx &ctx, JsonContainsCtx &cache
   ObEvalCtx::TempAllocGuard tmp_alloc_g(ctx);
   MultimodeAlloctor temp_allocator(tmp_alloc_g.get_allocator());
   std::optional<rust::Box<common::json::Query>> json_target;
-  FlatJsonValues target;
+  ObString target_binary;
   ObExpr &arg = *expr.args_[0];
   // Borrow in-row binary documents. Delta LOBs need the materialized view
   // produced by the generic JSON evaluator.
   if (expr.arg_cnt_ == 2 && arg.datum_meta_.type_ == ObJsonType) {
     ObDatum *datum = nullptr;
     bool partial = false;
-    ObString binary;
     if (OB_FAIL(arg.eval(ctx, datum))) {
     } else if (datum->is_null()) {
       is_null_result = true;
     } else if (OB_FAIL(ObJsonExprHelper::is_allow_partial_update(expr, ctx, datum->get_string(), partial))) {
     } else if (!partial) {
-      if (OB_FAIL(ObJsonExprHelper::get_json_or_str_data(&arg, ctx, temp_allocator, binary, is_null_result))) {
-      } else if (!is_null_result) {
-        target.decode(rust::Slice<const uint8_t>(
-            reinterpret_cast<const uint8_t *>(binary.ptr()), binary.length()), true);
-      }
+      ret = ObJsonExprHelper::get_json_or_str_data(&arg, ctx, temp_allocator, target_binary, is_null_result);
     }
   }
 
   // An execution context owns the cached bytes. Dynamic parameters supplied
   // by a nested-loop rescan are deliberately excluded by is_static_const_.
-  ContainsCandidate local;
-  ContainsCandidate &candidate = expr.args_[1]->is_static_const_ ? cache.candidate_ : local;
+  std::optional<ContainsCandidate> local;
+  ContainsCandidate &candidate = expr.args_[1]->is_static_const_ ? cache.candidate_ : local.emplace();
   if (OB_FAIL(ret)) {
-  } else if (target.count_ < 0 && !is_null_result && OB_FAIL(get_native_json_query(
+  } else if (target_binary.empty() && !is_null_result && OB_FAIL(get_native_json_query(
                  expr, ctx, temp_allocator, 0, json_target, is_null_result))) {
   } else if (!ObJsonExprHelper::is_convertible_to_json(expr.args_[1]->datum_meta_.type_)) {
     ret = OB_ERR_INVALID_TYPE_FOR_JSON;
@@ -184,7 +145,9 @@ int eval_contains_row(const ObExpr &expr, ObEvalCtx &ctx, JsonContainsCtx &cache
     if (OB_FAIL(get_native_json_query(expr, ctx, temp_allocator, 1, candidate.query_, candidate.is_null_))) {
     } else {
       if (expr.arg_cnt_ == 2 && !candidate.is_null_) {
-        candidate.flat_.decode((*candidate.query_)->document_bytes(), false);
+        candidate.bytes_ = (*candidate.query_)->document_bytes();
+        candidate.count_ = common::json::prepare_flat_candidate(candidate.bytes_,
+            rust::Slice<common::json::FlatScalar>(candidate.entries_, ContainsCandidate::CAPACITY));
       }
       candidate.ready_ = true;
     }
@@ -192,8 +155,14 @@ int eval_contains_row(const ObExpr &expr, ObEvalCtx &ctx, JsonContainsCtx &cache
   is_null_result |= candidate.is_null_;
 
   common::json::BoolResult comparison = common::json::BoolResult();
-  if (OB_SUCC(ret) && !is_null_result && target.count_ >= 0 && candidate.flat_.count_ >= 0) {
-    comparison.value = target.contains(candidate.flat_);
+  int8_t probe = -1;
+  if (OB_SUCC(ret) && !is_null_result && !target_binary.empty() && candidate.count_ >= 0) {
+    probe = common::json::probe_flat_array(rust::Slice<const uint8_t>(
+        reinterpret_cast<const uint8_t *>(target_binary.ptr()), target_binary.length()),
+        candidate.bytes_, rust::Slice<const common::json::FlatScalar>(candidate.entries_, candidate.count_));
+  }
+  if (probe >= 0) {
+    comparison.value = probe != 0;
     ++cache.fast_rows_;
   } else if (OB_SUCC(ret) && !is_null_result) {
     ++cache.fallback_rows_;

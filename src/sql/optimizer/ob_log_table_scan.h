@@ -761,6 +761,8 @@ public:
   inline void set_snapshot_query_expr(ObRawExpr *expr) { fq_expr_ = expr; }
   int get_physical_access_shape(TableAccessShape &access_shape);
   virtual int generate_access_exprs();
+  int prepare_shared_filter_projection();
+  bool has_shared_filter_projection() const { return shared_filter_projection_; }
   int copy_filter_before_index_back();
   int copy_filter_for_index_merge();
   void set_use_batch(bool use_batch) { use_batch_ = use_batch; }
@@ -1132,6 +1134,7 @@ protected: // memeber variables
   // index all columns, including storing columns
   common::ObSEArray<uint64_t, 5, common::ModulePageAllocator, true> idx_columns_;
   // base columns to scan
+  bool shared_filter_projection_ = false;
   common::ObSEArray<ObRawExpr*, 4, common::ModulePageAllocator, true> access_exprs_;
   common::ObSEArray<ObRawExpr*, 4, common::ModulePageAllocator, true> rowkey_exprs_;
   common::ObSEArray<ObRawExpr*, 4, common::ModulePageAllocator, true> part_exprs_;

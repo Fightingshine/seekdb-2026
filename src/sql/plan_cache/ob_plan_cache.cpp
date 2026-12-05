@@ -449,6 +449,13 @@ int ObPlanCache::get_plan(common::ObIAllocator &allocator,
     } else {
       pc_ctx.fp_result_ = pc_ctx.multi_stmt_fp_results_.at(0);
     }
+  } else if (pc_ctx.mode_ == PC_TEXT_MODE && !pc_ctx.sql_ctx_.is_batch_params_execute()
+             && (pc_ctx.raw_sql_.prefix_match_ci("SET SESSION ")
+                 || pc_ctx.raw_sql_.prefix_match_ci("START TRANSACTION ")
+                 || pc_ctx.raw_sql_.case_compare("ROLLBACK") == 0)) {
+    // These commands never produce a cacheable physical plan. Leave syntax,
+    // scope, permissions and transaction handling to the regular command path.
+    ret = OB_SQL_PC_NOT_EXIST;
   } else if (OB_FAIL(construct_fast_parser_result(allocator,
                                                   pc_ctx,
                                                   pc_ctx.raw_sql_,

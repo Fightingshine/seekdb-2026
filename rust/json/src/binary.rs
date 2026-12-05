@@ -176,6 +176,7 @@ pub struct BinaryValue<'a> {
     entry_type: u8,
 }
 
+#[derive(Clone)]
 pub(crate) struct BinaryEntries<'a> {
     value: BinaryValue<'a>,
     container: ContainerMeta,
@@ -196,6 +197,60 @@ impl DoubleEndedIterator for BinaryEntries<'_> {
     fn next_back(&mut self) -> Option<Self::Item> { self.indices.next_back().map(|index| self.get(index)) }
 }
 impl ExactSizeIterator for BinaryEntries<'_> {}
+
+// Only types whose equality needs no numeric conversion, session collation or
+// temporal callback. Strings borrow their binary document throughout the probe.
+#[derive(PartialEq)]
+pub(crate) enum ProbeScalar<'a> {
+    Null,
+    Bool(bool),
+    Integer(i128),
+    String(&'a [u8]),
+}
+
+impl<'a> ProbeScalar<'a> {
+    pub(crate) fn read(value: BinaryValue<'a>) -> Option<Self> {
+        match value.json_type().ok()? {
+            JsonType::Null => Some(Self::Null),
+            JsonType::Boolean => Some(Self::Bool(value.boolean().ok()?)),
+            JsonType::String => Some(Self::String(value.string_bytes().ok()?)),
+            JsonType::Int | JsonType::Uint => match value.number().ok()? {
+                Number::I64(n) => Some(Self::Integer(n.into())),
+                Number::U64(n) => Some(Self::Integer(n.into())),
+                _ => None,
+            },
+            _ => None,
+        }
+    }
+}
+
+pub(crate) fn contains_flat_candidate<'a>(
+    target: &[u8],
+    needles: impl Iterator<Item = Option<ProbeScalar<'a>>>,
+) -> Option<bool> {
+    // entries() validates the entire array header once. Child payloads are
+    // checked in comparator order so a hit may stop before the remaining items.
+    let document = BinaryDocument::from_header(target).ok()?;
+    let root = document.root().ok()?;
+    if root.json_type().ok()? != JsonType::Array {
+        return None;
+    }
+    let entries = root.entries().ok()?;
+    for needle in needles {
+        let needle = needle?;
+        let mut found = false;
+        for entry in entries.clone() {
+            if ProbeScalar::read(entry.ok()?.1)? == needle {
+                found = true;
+                break;
+            }
+        }
+        if !found {
+            return Some(false);
+        }
+    }
+    Some(true)
+}
 
 #[derive(Clone)]
 enum MemberOrder {
@@ -1622,6 +1677,12 @@ impl<B: AsRef<[u8]>> BinaryDocument<B> {
     }
 
     pub fn new(bytes: B) -> BinaryResult<Self> {
+        let document = Self::from_header(bytes)?;
+        document.root()?.validate_scalar()?;
+        Ok(document)
+    }
+
+    fn from_header(bytes: B) -> BinaryResult<Self> {
         let input = bytes.as_ref();
         let first = *input
             .first()
@@ -1646,14 +1707,12 @@ impl<B: AsRef<[u8]>> BinaryDocument<B> {
         } else {
             root_offset + 1
         };
-        let document = Self {
+        Ok(Self {
             bytes,
             extend_seg_offset,
             root_offset: root_payload,
             root_type,
-        };
-        document.root()?.validate_scalar()?;
-        Ok(document)
+        })
     }
 
     pub fn root(&self) -> BinaryResult<BinaryValue<'_>> {

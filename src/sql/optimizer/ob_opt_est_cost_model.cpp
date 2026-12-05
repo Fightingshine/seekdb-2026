@@ -61,6 +61,7 @@ int ObCostTableScanInfo::assign(const ObCostTableScanInfo &est_cost_info)
     pushdown_prefix_filter_sel_ = est_cost_info.pushdown_prefix_filter_sel_;
     postfix_filter_sel_ = est_cost_info.postfix_filter_sel_;
     table_filter_sel_ = est_cost_info.table_filter_sel_;
+    match_lookup_sel_ = est_cost_info.match_lookup_sel_;
     join_filter_sel_ = est_cost_info.join_filter_sel_;
     logical_query_range_row_count_ = est_cost_info.logical_query_range_row_count_;
     phy_query_range_row_count_ = est_cost_info.phy_query_range_row_count_;
@@ -1333,7 +1334,10 @@ int ObOptEstCostModel::cost_row_store_index_back(const ObCostTableScanInfo &est_
     if (OB_FAIL(range_get_io_cost(est_cost_info, false, index_back_row_count, io))) {
     } else if (OB_FAIL(range_scan_cpu_cost(est_cost_info, false, index_back_row_count, false, cpu))) {
     } else {
-      index_back_cost = io + cpu + index_back_row_count * cost_params_.get_fetch_row_rnd_cost(sys_stat_);
+      // The lookup materializes one primary-key range for every posting
+      // that survives the inverted scan, even when those ranges share a multi-get.
+      index_back_cost = io + cpu + index_back_row_count *
+          (cost_params_.get_fetch_row_rnd_cost(sys_stat_) + cost_params_.get_range_cost(sys_stat_));
     }
   } else if (OB_FAIL(cost_range_get(est_cost_info,
                              false,
@@ -1574,13 +1578,13 @@ int ObOptEstCostModel::range_scan_cpu_cost(const ObCostTableScanInfo &est_cost_i
     if (!is_index_back) {
       // Full table scan
       qual_cost += cost_quals(row_count, est_cost_info.postfix_filters_);
-      qual_cost += cost_quals(row_count, est_cost_info.table_filters_, true, true);
+      qual_cost += cost_quals(row_count, est_cost_info.table_filters_, true, est_cost_info.match_lookup_sel_);
     } else if (is_scan_index) {
       // Index scan
       qual_cost += cost_quals(row_count, est_cost_info.postfix_filters_);
     } else {
       // Table scan
-      qual_cost += cost_quals(row_count, est_cost_info.table_filters_, true, true);
+      qual_cost += cost_quals(row_count, est_cost_info.table_filters_, true, est_cost_info.match_lookup_sel_);
     }
     // CPU cost, including the cost of get_next_row calls and predicate cost
     double range_cost = 0;
@@ -1944,7 +1948,7 @@ int ObOptEstCostModel::cost_full_table_scan_project(double rows,
  *
  */
 // Predicate cost = number of rows * sum(cost of comparison for different predicate types)
-double ObOptEstCostModel::cost_quals(double rows, const ObIArray<ObRawExpr *> &quals, bool need_scale, bool table_filter)
+double ObOptEstCostModel::cost_quals(double rows, const ObIArray<ObRawExpr *> &quals, bool need_scale, double match_lookup_sel)
 {
   double factor = 1.0;
   double cost_per_row = 0.0;
@@ -1958,9 +1962,9 @@ double ObOptEstCostModel::cost_quals(double rows, const ObIArray<ObRawExpr *> &q
     } else if (OB_FAIL(cost_one_qual(qual, cost_per_qual))) {
        LOG_WARN_RET(ret, "failed to calc one qual cost, but we don't set error return code here, just skip it");
     } else {
-      // Functional MATCH lookup precedes the SQL filter. Earlier predicates
-      // short-circuit expression evaluation but cannot suppress that lookup.
-      cost_per_row += cost_per_qual * (table_filter && qual->has_flag(CNT_MATCH_EXPR) ? 1.0 : factor);
+      // MATCH is evaluated by point lookups on rows surviving storage predicates.
+      cost_per_row += cost_per_qual * (match_lookup_sel >= 0.0 && qual->has_flag(CNT_MATCH_EXPR)
+                                       ? match_lookup_sel : factor);
       if (need_scale) {
         factor /= 10.0;
       }

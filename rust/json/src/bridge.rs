@@ -468,7 +468,8 @@ pub mod ffi {
             wrap_multiple: bool,
         ) -> PathValueResult;
         fn new_query(input: &[u8], text: bool, max_depth: u32) -> Box<Query>;
-        fn flat_json_scalars(input: &[u8], require_array: bool, output: &mut [FlatScalar]) -> isize;
+        fn prepare_flat_candidate(input: &[u8], output: &mut [FlatScalar]) -> isize;
+        fn probe_flat_array(target: &[u8], candidate: &[u8], entries: &[FlatScalar]) -> i8;
         fn document_bytes(self: &Query) -> &[u8];
         fn status(self: &Query) -> Status;
         fn byte_offset(self: &Query) -> u64;
@@ -896,25 +897,20 @@ fn bool_result(result: Result<Option<bool>, (ffi::Status, u64, i32)>) -> ffi::Bo
 }
 
 // Fill caller-owned descriptors. String offsets borrow the original document.
-fn flat_json_scalars(input: &[u8], require_array: bool, output: &mut [ffi::FlatScalar]) -> isize {
-    use crate::{BinaryDocument, BinaryValue, JsonType, Number};
+fn prepare_flat_candidate(input: &[u8], output: &mut [ffi::FlatScalar]) -> isize {
+    use crate::binary::ProbeScalar;
+    use crate::{BinaryDocument, BinaryValue, JsonType};
     use ffi::FlatScalarKind as Kind;
 
     fn write_scalar(input: &[u8], value: BinaryValue<'_>, out: &mut ffi::FlatScalar) -> Option<()> {
-        let (kind, data, length) = match value.json_type().ok()? {
-            JsonType::Null => (Kind::Null, 0, 0),
-            JsonType::Boolean => (Kind::Boolean, u64::from(value.boolean().ok()?), 0),
-            JsonType::Int | JsonType::Uint => match value.number().ok()? {
-                Number::I64(n) if n < 0 => (Kind::Negative, n as u64, 0),
-                Number::I64(n) => (Kind::Nonnegative, n as u64, 0),
-                Number::U64(n) => (Kind::Nonnegative, n, 0),
-                _ => return None,
-            },
-            JsonType::String => {
-                let text = value.string_bytes().ok()?;
+        let (kind, data, length) = match ProbeScalar::read(value)? {
+            ProbeScalar::Null => (Kind::Null, 0, 0),
+            ProbeScalar::Bool(b) => (Kind::Boolean, u64::from(b), 0),
+            ProbeScalar::Integer(n) if n < 0 => (Kind::Negative, n as u64, 0),
+            ProbeScalar::Integer(n) => (Kind::Nonnegative, n as u64, 0),
+            ProbeScalar::String(text) => {
                 (Kind::String, (text.as_ptr() as usize - input.as_ptr() as usize) as u64, text.len())
             }
-            _ => return None,
         };
         *out = ffi::FlatScalar { kind, value: data, length };
         Some(())
@@ -931,16 +927,29 @@ fn flat_json_scalars(input: &[u8], require_array: bool, output: &mut [ffi::FlatS
                 write_scalar(input, entry.ok()?.1, slot)?;
             }
             Some(count as isize)
-        } else if !require_array {
+        } else {
             write_scalar(input, root, output.first_mut()?)?;
             Some(1)
-        } else {
-            None
         }
     };
-    // Unsupported and malformed inputs both use the full evaluator, which
-    // reports the appropriate SQL error for the latter.
     decode().unwrap_or(-1)
+}
+
+fn probe_flat_array(target: &[u8], candidate: &[u8], entries: &[ffi::FlatScalar]) -> i8 {
+    use crate::binary::{contains_flat_candidate, ProbeScalar};
+    use ffi::FlatScalarKind as Kind;
+    let needles = entries.iter().map(|entry| Some(match entry.kind {
+        Kind::Null => ProbeScalar::Null,
+        Kind::Boolean => ProbeScalar::Bool(entry.value != 0),
+        Kind::Negative => ProbeScalar::Integer(i128::from(entry.value as i64)),
+        Kind::Nonnegative => ProbeScalar::Integer(i128::from(entry.value)),
+        Kind::String => {
+            let start = usize::try_from(entry.value).ok()?;
+            ProbeScalar::String(candidate.get(start..start.checked_add(entry.length)?)?)
+        }
+        _ => return None,
+    }));
+    contains_flat_candidate(target, needles).map_or(-1, i8::from)
 }
 
 fn new_query(input: &[u8], text: bool, max_depth: u32) -> Box<Query> {
