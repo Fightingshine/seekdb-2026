@@ -41,15 +41,32 @@ struct ObVectorCosineDistance
 OB_INLINE int cosine_calculate_normal(const float *a, const float *b, const int64_t len, double &ip, double &abs_dist_a, double &abs_dist_b)
 {
   int ret = OB_SUCCESS;
-  for (int64_t i = 0; OB_SUCC(ret) && i < len; ++i) {
+  const double initial_ip = ip;
+  const double initial_a = abs_dist_a;
+  const double initial_b = abs_dist_b;
+  for (int64_t i = 0; i < len; ++i) {
     const double x = a[i];
     const double y = b[i];
     ip += x * y;
     abs_dist_a += x * x;
     abs_dist_b += y * y;
-    if (OB_UNLIKELY(0 != ::isinf(ip) || 0 != ::isinf(abs_dist_a) || 0 != ::isinf(abs_dist_b))) {
-      ret = OB_NUMERIC_OVERFLOW;
-      LIB_LOG(WARN, "value is overflow", K(ret), K(ip), K(abs_dist_a), K(abs_dist_b));
+  }
+  // Even INT64_MAX finite float products fit in a double. Only exceptional
+  // input needs a replay to distinguish an earlier infinity from a later NaN.
+  if (len > 0 && OB_UNLIKELY(!std::isfinite(ip) || !std::isfinite(abs_dist_a) || !std::isfinite(abs_dist_b))) {
+    ip = initial_ip;
+    abs_dist_a = initial_a;
+    abs_dist_b = initial_b;
+    for (int64_t i = 0; OB_SUCC(ret) && i < len; ++i) {
+      const double x = a[i];
+      const double y = b[i];
+      ip += x * y;
+      abs_dist_a += x * x;
+      abs_dist_b += y * y;
+      if (::isinf(ip) || ::isinf(abs_dist_a) || ::isinf(abs_dist_b)) {
+        ret = OB_NUMERIC_OVERFLOW;
+        LIB_LOG(WARN, "value is overflow", K(ret), K(ip), K(abs_dist_a), K(abs_dist_b));
+      }
     }
   }
   return ret;
@@ -58,14 +75,14 @@ OB_INLINE int cosine_calculate_normal(const float *a, const float *b, const int6
 OB_INLINE int cosine_calculate_normal(const uint8_t *a, const uint8_t *b, const int64_t len, double &ip, double &abs_dist_a, double &abs_dist_b)
 {
   int ret = OB_SUCCESS;
-  for (int64_t i = 0; OB_SUCC(ret) && i < len; ++i) {
+  for (int64_t i = 0; i < len; ++i) {
     ip += a[i] * b[i];
     abs_dist_a += a[i] * a[i];
     abs_dist_b += b[i] * b[i];
-    if (OB_UNLIKELY(0 != ::isinf(ip) || 0 != ::isinf(abs_dist_a) || 0 != ::isinf(abs_dist_b))) {
-      ret = OB_NUMERIC_OVERFLOW;
-      LIB_LOG(WARN, "value is overflow", K(ret), K(ip), K(abs_dist_a), K(abs_dist_b));
-    }
+  }
+  if (len > 0 && OB_UNLIKELY(::isinf(ip) || ::isinf(abs_dist_a) || ::isinf(abs_dist_b))) {
+    ret = OB_NUMERIC_OVERFLOW;
+    LIB_LOG(WARN, "value is overflow", K(ret), K(ip), K(abs_dist_a), K(abs_dist_b));
   }
   return ret;
 }

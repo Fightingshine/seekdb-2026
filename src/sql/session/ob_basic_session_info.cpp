@@ -1713,6 +1713,7 @@ int ObBasicSessionInfo::update_sys_variable(const ObSysVarClassType sys_var_id, 
 {
   int ret = OB_SUCCESS;
   bool identical = false;
+  bool same_string = false;
   ObBasicSysVar *sys_var = NULL;
   int64_t sys_var_idx = 0;
   // First track the modification of the variable, so that if the variable modification fails, it will not cause inconsistency between the client and the server
@@ -1725,11 +1726,12 @@ int ObBasicSessionInfo::update_sys_variable(const ObSysVarClassType sys_var_id, 
     const ObObj &previous = sys_var->get_value();
     // Compare the stored representation. Time zone may need normalization,
     // and collation equality is insufficient for case-sensitive string bytes.
+    same_string = val.is_varchar() && previous.get_meta() == val.get_meta() &&
+                  val.get_varchar() == previous.get_varchar();
     identical = previous.get_meta() == val.get_meta() &&
         ((val.is_int() && val.get_int() == previous.get_int()) ||
          (val.is_uint64() && val.get_uint64() == previous.get_uint64()) ||
-         (val.is_varchar() && !sys_var->is_inc_value_empty() && sys_var_id != SYS_VAR_TIME_ZONE &&
-          val.get_varchar() == previous.get_varchar()));
+         (same_string && !sys_var->is_inc_value_empty() && sys_var_id != SYS_VAR_TIME_ZONE));
     if (!identical) {
       OZ (login_defaults.make_writable(login_defaults_, sys_var_idx, sys_var_fac_, sys_vars_[sys_var_idx]));
       OX (sys_var = sys_vars_[sys_var_idx]);
@@ -1761,6 +1763,9 @@ int ObBasicSessionInfo::update_sys_variable(const ObSysVarClassType sys_var_id, 
                                               tmp_buf, buf_len, pos))) {
         } else {
           tmp_obj.set_common_value(ObString(pos, tmp_buf));
+          const ObObj &previous = sys_var->get_value();
+          same_string = previous.get_meta() == tmp_obj.get_meta() &&
+                        previous.get_varchar() == tmp_obj.get_varchar();
           if (OB_FAIL(deep_copy_sys_variable(*sys_var, sys_var_id, tmp_obj))) {
           }
         }
@@ -1779,7 +1784,7 @@ int ObBasicSessionInfo::update_sys_variable(const ObSysVarClassType sys_var_id, 
     }
   }
   // Process PLAN_CACHE related variables
-  if (OB_SUCC(ret) && !identical && !is_deserialized_ && sys_var->is_influence_plan()) {
+  if (OB_SUCC(ret) && !identical && !same_string && !is_deserialized_ && sys_var->is_influence_plan()) {
     // mark sys var str dirty
     mark_sys_var_str_dirty();
   }

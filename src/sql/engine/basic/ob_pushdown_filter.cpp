@@ -1416,12 +1416,21 @@ int ObPushdownFilterExecutor::execute(
     if (OB_FAIL(do_filter(parent, filter_info, micro_scanner, use_vectorize, *result))) {
     }
   } else if (is_logic_op_node()) {
+    const bool measure = parent != nullptr && parent->is_enable_reorder() && filter_info.disable_bypass_;
+    const uint64_t start = measure ? rdtsc() : 0;
     if (OB_UNLIKELY(get_child_count() < 2)) {
       ret = OB_ERR_UNEXPECTED;
     } else {
       sql::ObPushdownFilterExecutor **children = get_childs();
-      if (parent != nullptr && parent->is_logic_and_node() && this->is_logic_and_node()) {
-        MEMCPY(result->get_data(), parent->get_result()->get_data(), filter_info.count_);
+      if (parent != nullptr && parent->is_logic_and_node()) {
+        if (is_logic_and_node()) {
+          MEMCPY(result->get_data(), parent->get_result()->get_data(), filter_info.count_);
+        } else if (parent->is_enable_reorder() && parent->need_check_row_filter() && !filter_info.disable_bypass_) {
+          // Rows already rejected by AND can be skipped by every arm of OR.
+          // The parent intersects our result with the same mask afterwards.
+          MEMCPY(result->get_data(), parent->get_result()->get_data(), filter_info.count_);
+          ret = result->bit_not();
+        }
       }
       for (uint32_t i = 0; OB_SUCC(ret) && i < get_child_count(); i++) {
         const common::ObBitmap *child_result = nullptr;
@@ -1444,6 +1453,11 @@ int ObPushdownFilterExecutor::execute(
           }
         }
       }
+    }
+    if (OB_SUCC(ret) && measure) {
+      const uint64_t matches = result->popcnt();
+      filter_realtime_statistics_.add_filter_cost_time(rdtsc() - start + 1);
+      filter_realtime_statistics_.add_filtered_row_cnt(parent->is_logic_and_node() ? result->size() - matches : matches);
     }
   } else {
     ret = OB_NOT_SUPPORTED;

@@ -18,7 +18,6 @@
 
 #include "rust/config.h"
 #include <inttypes.h>
-#include <optional>
 #include "sql/engine/cmd/ob_variable_set_executor.h"
 #include "sql/engine/ob_physical_plan.h"
 #include "query/command/ob_root_service_serialization.h"
@@ -75,6 +74,22 @@ int ObVariableSetExecutor::do_set_names(ObExecContext &ctx, ObSetNamesStmt &stmt
   return ret;
 }
 
+// Temporal user variables need a timestamp for the cast to their session
+// representation. Keep the auxiliary plan and expression contexts off the
+// ordinary system-variable path.
+static int set_temporal_user_variable(ObExecContext &ctx, const ObString &name,
+                                      const ObObj &value, int64_t statement_ts)
+{
+  ObPhysicalPlanCtx cast_plan(ctx.get_allocator());
+  cast_plan.set_cur_time(statement_ts);
+  ObExprCtx cast_ctx;
+  cast_ctx.my_session_ = ctx.get_my_session();
+  cast_ctx.exec_ctx_ = &ctx;
+  cast_ctx.calc_buf_ = &ctx.get_allocator();
+  cast_ctx.phy_plan_ctx_ = &cast_plan;
+  return ObVariableSetExecutor::set_user_variable(value, name, cast_ctx);
+}
+
 int ObVariableSetExecutor::execute(ObExecContext &ctx, ObVariableSetStmt &stmt)
 {
   int ret = OB_SUCCESS;
@@ -87,21 +102,17 @@ int ObVariableSetExecutor::execute(ObExecContext &ctx, ObVariableSetStmt &stmt)
       OB_ISNULL(plan_ctx = ctx.get_physical_plan_ctx())) {
     ret = OB_ERR_UNEXPECTED;
   } else {
-    // Only user-variable casts need the statement timestamp. System variables
-    // resolve and validate their values through the usual update hooks below.
-    std::optional<ObPhysicalPlanCtx> user_cast_plan;
-    ObExprCtx expr_ctx;
-    expr_ctx.my_session_ = session;
-    expr_ctx.exec_ctx_ = &ctx;
-    expr_ctx.calc_buf_ = &ctx.get_allocator();
+    int64_t statement_ts = 0;
+    // Freeze the cast time before evaluating a multi-assignment that could
+    // change @@timestamp or the time zone before assigning a user variable.
     for (int64_t i = 0; i < stmt.get_variables_size(); ++i) {
       const auto &node = stmt.get_variable_nodes().at(i);
       if (!node.is_system_variable_ && OB_ISNULL(node.set_names_stmt_)) {
-        user_cast_plan.emplace(ctx.get_allocator());
-        const int64_t now = plan_ctx->has_cur_time()
-            ? plan_ctx->get_cur_time().get_timestamp() : ObTimeUtility::current_time();
-        user_cast_plan->set_cur_time(now, *session);
-        expr_ctx.phy_plan_ctx_ = &*user_cast_plan;
+        statement_ts = session->get_local_timestamp();
+        if (statement_ts == 0) {
+          statement_ts = plan_ctx->has_cur_time()
+              ? plan_ctx->get_cur_time().get_timestamp() : ObTimeUtility::current_time();
+        }
         break;
       }
     }
@@ -163,11 +174,13 @@ int ObVariableSetExecutor::execute(ObExecContext &ctx, ObVariableSetStmt &stmt)
             }
           }
           if (OB_FAIL(ret)) {
-          } else if (OB_FAIL(set_user_variable(value_obj, node.variable_name_, expr_ctx))) {
+          } else if (ob_is_temporal_type(value_obj.get_type())) {
+            ret = set_temporal_user_variable(ctx, node.variable_name_, value_obj, statement_ts);
+          } else if (OB_FAIL(set_user_variable(value_obj, node.variable_name_, session))) {
           }
         } else {
           ObSetVar set_var(node.variable_name_, node.set_scope_, node.is_set_default_,
-                           *expr_ctx.calc_buf_, *sql_proxy);
+                           ctx.get_allocator(), *sql_proxy);
           ObObj out_obj;
           const bool is_set_stmt = true;
           if (OB_FAIL(session->get_sys_variable_by_name(node.variable_name_, sys_var))) {
@@ -184,7 +197,7 @@ int ObVariableSetExecutor::execute(ObExecContext &ctx, ObVariableSetStmt &stmt)
                         ctx, set_var, *sys_var, value_obj, out_obj, is_set_stmt))) {
             } else if (FALSE_IT(value_obj = out_obj)) {
             } else if (OB_FAIL(cast_value(ctx, node,
-                                          *expr_ctx.calc_buf_, *sys_var, value_obj, out_obj))) {
+                                          ctx.get_allocator(), *sys_var, value_obj, out_obj))) {
             } else if (FALSE_IT(value_obj = out_obj)) {
             } else if (node.variable_name_ == OB_SV_AUTO_INCREMENT_INCREMENT
                        || node.variable_name_ == OB_SV_AUTO_INCREMENT_OFFSET) {
@@ -281,7 +294,7 @@ int ObVariableSetExecutor::execute(ObExecContext &ctx, ObVariableSetStmt &stmt)
       }
     }
     if (OB_SUCC(ret) && password_ctx_initialized) {
-      if (OB_FAIL(cascade_set_validate_password(ctx, stmt, *expr_ctx.calc_buf_,
+      if (OB_FAIL(cascade_set_validate_password(ctx, stmt, ctx.get_allocator(),
                                                 *sql_proxy, password_ctx))) {
       }
     }

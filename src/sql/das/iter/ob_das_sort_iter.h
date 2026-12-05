@@ -80,7 +80,24 @@ protected:
   virtual int inner_get_next_rows(int64_t &count, int64_t capacity) override;
 
 private:
-  int init_sort_impl();
+  struct RankedRow {
+    double score_;
+    uint64_t ordinal_;
+    uint32_t payload_size_;
+    alignas(uint64_t) char payload_[32];
+  };
+  struct RankLess {
+    bool ascending_;
+    bool operator()(const RankedRow &a, const RankedRow &b) const {
+      return a.score_ == b.score_ ? a.ordinal_ > b.ordinal_
+                                  : (ascending_ ? a.score_ > b.score_ : a.score_ < b.score_);
+    }
+  };
+  bool can_rank() const;
+  int add_rank_batch(int64_t count);
+  int flush_ranked_rows();
+  int next_ranked(int64_t &count, int64_t capacity);
+  int init_sort_impl(bool full_sort = false);
   int do_sort(bool is_vectorized);
 
 private:
@@ -98,6 +115,10 @@ private:
   int64_t input_row_cnt_;
   int64_t output_row_cnt_;
   ObBitVector *fake_skip_;
+  ObSEArray<RankedRow, 8> ranked_rows_;
+  int64_t remaining_ = 0;
+  uint64_t next_ordinal_ = 0;
+  bool ranking_ = false;
 };
 
 

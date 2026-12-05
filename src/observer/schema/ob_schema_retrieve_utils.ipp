@@ -1888,7 +1888,7 @@ int ObSchemaRetrieveUtils::retrieve_system_variable(T &result, SCHEMA &sys_varia
     } else if (FALSE_IT(tmp_allocator.reuse())) {
     } else if (OB_FAIL(ob_write_string(tmp_allocator, sysvar_schema.get_name(), prev_sys_name))) {
     } else {
-      SHARE_SCHEMA_LOG(INFO, "fetch system variable schema finish", K(sysvar_schema));
+      SHARE_SCHEMA_LOG(DEBUG, "fetch system variable schema finish", K(sysvar_schema));
     }
   }
   if (ret != common::OB_ITER_END) {

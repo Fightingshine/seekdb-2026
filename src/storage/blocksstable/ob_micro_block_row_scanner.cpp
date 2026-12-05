@@ -456,6 +456,19 @@ int ObIMicroBlockRowScanner::locate_range_pos(
   }
   return ret;
 }
+// The block header summarizes all columns. Only a referenced LOB may need
+// a locator; the batch reader checks its in-row flag on each actual datum.
+static bool references_lob(const sql::ObPushdownFilterExecutor &filter)
+{
+  const auto &columns = filter.get_col_params();
+  for (int64_t i = 0; i < columns.count(); ++i) {
+    if (columns.at(i) != nullptr && columns.at(i)->get_meta_type().is_lob_storage()) {
+      return true;
+    }
+  }
+  return false;
+}
+
 int ObIMicroBlockRowScanner::apply_black_filter_batch(
     sql::ObPushdownFilterExecutor *parent,
     sql::ObBlackFilterExecutor &filter,
@@ -473,7 +486,7 @@ int ObIMicroBlockRowScanner::apply_black_filter_batch(
   bool filter_applied_directly = false;
   if ((ObIMicroBlockReader::Decoder == reader_->get_type() ||
       ObIMicroBlockReader::CSDecoder == reader_->get_type()) &&
-      filter.can_pushdown_decoder()) {
+      filter.can_pushdown_decoder() && !(reader_->has_lob_out_row() && references_lob(filter))) {
     if (decoder_->can_apply_black(col_offsets) &&
         OB_FAIL(decoder_->filter_black_filter_batch(
                 parent,
@@ -595,34 +608,16 @@ int ObIMicroBlockRowScanner::filter_pushdown_filter(
                 sstable_->is_major_sstable(),
                 bitmap))) {
     }
+  } else if (filter->is_filter_black_node() && can_use_vectorize
+             && static_cast<sql::ObBlackFilterExecutor *>(filter)->can_vectorized()) {
+    ret = apply_black_filter_batch(parent, *static_cast<sql::ObBlackFilterExecutor *>(filter), pd_filter_info, bitmap);
   } else if (ObIMicroBlockReader::Decoder == reader_->get_type() ||
              ObIMicroBlockReader::CSDecoder == reader_->get_type()) {
-    // change to black filter in below situation
-    // 1. if need project lob column and micro block has outrow lob  
-    // 2. if it is semistruct_filter_node, but not cs decoder (beacuase semistrcut white filter only support cs decoder)
-    if ((param_->has_lob_column_out() && reader_->has_lob_out_row())
-        || (filter->is_semistruct_filter_node() && ObIMicroBlockReader::CSDecoder != reader_->get_type())) {
-      sql::ObPhysicalFilterExecutor *physical_filter = static_cast<sql::ObPhysicalFilterExecutor *>(filter);
-      if (OB_FAIL(decoder_->filter_pushdown_filter(parent,
-                                                   *physical_filter,
-                                                   pd_filter_info,
-                                                   bitmap))) {
-      }
-    } else if (filter->is_filter_black_node()) {
-      sql::ObBlackFilterExecutor *black_filter = static_cast<sql::ObBlackFilterExecutor *>(filter);
-      if (can_use_vectorize && black_filter->can_vectorized()) {
-        if (OB_FAIL(apply_black_filter_batch(
-                    parent,
-                    *black_filter,
-                    pd_filter_info,
-                    bitmap))) {
-        }
-      } else if (OB_FAIL(decoder_->filter_pushdown_filter(
-                  parent,
-                  *black_filter,
-                  pd_filter_info,
-                  bitmap))) {
-      }
+    if (filter->is_filter_black_node() ||
+        (param_->has_lob_column_out() && reader_->has_lob_out_row() && references_lob(*filter)) ||
+        (filter->is_semistruct_filter_node() && ObIMicroBlockReader::CSDecoder != reader_->get_type())) {
+      ret = decoder_->filter_pushdown_filter(parent, *static_cast<sql::ObPhysicalFilterExecutor *>(filter),
+                                             pd_filter_info, bitmap);
     } else {
       if (OB_FAIL(decoder_->filter_pushdown_filter(
                   parent,

@@ -555,8 +555,8 @@ int64_t ObServerRuntime::cpu_quota_concurrency() const
 
 int64_t ObServerRuntime::min_worker_cnt() const
 {
-  return 2 + std::max(static_cast<int64_t>(1L),
-             static_cast<int64_t>(min_cpu() * cpu_quota_concurrency()));
+  return std::min(max_worker_cnt(), 2 + std::max<int64_t>(1,
+             static_cast<int64_t>(min_cpu() * cpu_quota_concurrency())));
 }
 
 int64_t ObServerRuntime::max_worker_cnt() const

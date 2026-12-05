@@ -57,34 +57,25 @@ int64_t resolve_shared_module_memory_limit(const int64_t configured_limit,
 int64_t get_cpu_count()
 {
   int64_t cpu_cnt = ::oceanbase::config::cpu_count();
-  return cpu_cnt > 0 ? cpu_cnt : get_cpu_num();
+  // Discover the startup capacity once, outside the scheduling hot path.
+  static const int64_t capacity = get_effective_cpu_count();
+  return cpu_cnt > 0 ? cpu_cnt : capacity;
 }
 
 using namespace share;
 
-static double calc_default_server_cpu(const double quota)
-{
-  double cpu = quota;
-  if (0 == cpu) {
-    int64_t n = get_cpu_count();
-    if (n <= 4)           cpu = 1;
-    else if (n <= 8)      cpu = 2;
-    else if (n <= 16)     cpu = 3;
-    else if (n <= 32)     cpu = 4;
-    else if (n <= 64)     cpu = 6;
-    else                  cpu = n / 10.0;
-  }
-  return cpu;
-}
-
 double get_server_default_min_cpu()
 {
-  return calc_default_server_cpu(config::server_cpu_quota_min());
+  const double configured = config::server_cpu_quota_min();
+  const double ceiling = config::server_cpu_quota_max();
+  const double capacity = get_cpu_count();
+  return configured > 0 ? configured : (ceiling > 0 ? std::min(capacity, ceiling) : capacity);
 }
 
 double get_server_default_max_cpu()
 {
-  return calc_default_server_cpu(config::server_cpu_quota_max());
+  const double configured = config::server_cpu_quota_max();
+  return configured > 0 ? configured : std::max<double>(get_cpu_count(), config::server_cpu_quota_min());
 }
 
 ObServerMemoryConfig::ObServerMemoryConfig()

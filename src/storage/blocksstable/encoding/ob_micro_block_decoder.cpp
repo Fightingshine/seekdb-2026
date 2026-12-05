@@ -1577,7 +1577,7 @@ int ObMicroBlockDecoder::filter_pushdown_filter(
     if (filter.null_param_contained() &&
         op_type != sql::WHITE_OP_NU &&
         op_type != sql::WHITE_OP_NN) {
-    } else if (!header_->all_lob_in_row_) {
+    } else if (!header_->all_lob_in_row_ && col_params.at(0) != nullptr && col_params.at(0)->get_meta_type().is_lob_storage()) {
       if (OB_FAIL(filter_pushdown_retro(parent,
                                         filter,
                                         pd_filter_info,

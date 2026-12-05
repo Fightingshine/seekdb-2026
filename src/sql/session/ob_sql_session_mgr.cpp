@@ -173,37 +173,76 @@ ObSQLSessionMgr::~ObSQLSessionMgr()
 
 ObSQLSessionInfo *ObSQLSessionMgr::ValueAlloc::alloc_value()
 {
-  ObSQLSessionInfo *session = new (std::nothrow) ObSQLSessionInfo();
-  int64_t alloc_total_count = 0;
-  if (OB_NOT_NULL(session)) {
-    ATOMIC_FAA(&active_count_, 1);
+  void *slot = nullptr;
+  {
+    ObSpinLockGuard guard(pool_lock_);
+    if (size_ > 0) {
+      slot = slots_[--size_];
+      ++pool_hits_;
+    }
+  }
+  if (slot == nullptr) {
+    slot = ob_malloc_align(alignof(ObSQLSessionInfo), sizeof(ObSQLSessionInfo), ObMemAttr("SqlSessPool"));
+  }
+  ObSQLSessionInfo *session = nullptr;
+  if (slot != nullptr) {
+    session = new (slot) ObSQLSessionInfo();
+    ATOMIC_INC(&active_count_);
     session->set_valid(true);
     session->set_shadow(true);
-  }
-  alloc_total_count = ATOMIC_FAA(&alloc_total_count_, 1);
-  if (alloc_total_count > 0 && alloc_total_count % 10000 == 0) {
-    LOG_INFO("alloc_session_count", K(alloc_total_count));
   }
   return session;
 }
 
 void ObSQLSessionMgr::ValueAlloc::free_value(ObSQLSessionInfo *session)
 {
-  if (OB_NOT_NULL(session)) {
-    int64_t free_total_count = 0;
-    delete session;
-    ATOMIC_FAA(&active_count_, -1);
-    free_total_count = ATOMIC_FAA(&free_total_count_, 1);
-    if (free_total_count > 0 && free_total_count % 10000 == 0) {
-      LOG_INFO("free_session_count", K(free_total_count));
+  if (session != nullptr) {
+    session->~ObSQLSessionInfo();
+    // In-object buffers can contain user data even after all owners are gone.
+    // Scrub outside the pool lock before exposing the slot to another login.
+    MEMSET(static_cast<void *>(session), 0, sizeof(ObSQLSessionInfo));
+    {
+      ObSpinLockGuard guard(pool_lock_);
+      if (pool_open_ && size_ < MAX_SLOTS) {
+        slots_[size_++] = session;
+        session = nullptr;
+      }
     }
+    if (session != nullptr) {
+      ob_free_align(session);
+    }
+    ATOMIC_DEC(&active_count_);
   }
+}
+
+int ObSQLSessionMgr::ValueAlloc::clean_sessions()
+{
+  // Standalone fast shutdown can overlap a final close. Detach the whole
+  // list and stop accepting returns before releasing the individual slots.
+  void *retired[MAX_SLOTS];
+  int64_t count = 0;
+  {
+    ObSpinLockGuard guard(pool_lock_);
+    pool_open_ = false;
+    count = size_;
+    MEMCPY(retired, slots_, count * sizeof(retired[0]));
+    size_ = 0;
+  }
+  for (int64_t i = 0; i < count; ++i) {
+    ob_free_align(retired[i]);
+  }
+  if (count > 0) {
+    LOG_INFO("drained SQL session pool", K(count), K_(pool_hits), "active", ATOMIC_LOAD(&active_count_));
+  }
+  return OB_SUCCESS;
 }
 
 int ObSQLSessionMgr::init()
 {
   int ret = OB_SUCCESS;
   if (OB_FAIL(sessinfo_map_.init())) {
+  } else {
+    sessinfo_map_.get_alloc_handle().open_pool();
   }
   // Start from 1 so first allocated sessid is 2, avoiding collision with
   // INNER_SQL_SESS_ID (== 1) which is reserved for non-managed inner sessions.
@@ -214,6 +253,7 @@ int ObSQLSessionMgr::init()
 void ObSQLSessionMgr::destroy()
 {
   sessinfo_map_.destroy();
+  sessinfo_map_.clean_sessions();
   ps_cache_ = nullptr;
   connect_resource_manager_ = nullptr;
 }

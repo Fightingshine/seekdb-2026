@@ -850,7 +850,7 @@ int ObPhysicalPlanCtx::get_sqludt_meta_by_subschema_id(uint16_t subschema_id, Ob
     ret = OB_ERR_UNEXPECTED;
   } else if (OB_NOT_NULL(phy_plan_)) { // physical plan exist, use subschema ctx on phy plan
     if (!phy_plan_->get_subschema_ctx().is_inited()) {
-      LOG_INFO("plan with empty subschema mapping", K(lbt()), K(phy_plan_->get_subschema_ctx()));
+      LOG_DEBUG("plan with empty subschema mapping", K(phy_plan_->get_subschema_ctx()));
       is_subschema_inited_in_plan = false;
     } else if (OB_FAIL(phy_plan_->get_subschema_ctx().get_subschema(subschema_id, sub_meta))) {
       if (OB_HASH_NOT_EXIST != ret) {
@@ -994,7 +994,7 @@ int ObPhysicalPlanCtx::get_subschema_id_by_type_string(const ObString &type_stri
   bool is_subschema_inited_in_plan = true;
   if (OB_NOT_NULL(phy_plan_)) { // physical plan exist, use subschema ctx on phy plan
     if (!phy_plan_->get_subschema_ctx().is_inited()) {
-      LOG_INFO("plan with empty subschema mapping", K(lbt()), K(phy_plan_->get_subschema_ctx()));
+      LOG_DEBUG("plan with empty subschema mapping", K(phy_plan_->get_subschema_ctx()));
       is_subschema_inited_in_plan = false;
     } else if (OB_FAIL(phy_plan_->get_subschema_ctx().get_subschema_id_by_typedef(type_string, subschema_id))) {
     } 

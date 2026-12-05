@@ -848,11 +848,15 @@ int ObMicroBlockReader::get_rows(
   } else {
     const int64_t trans_col_idx = header_->rowkey_column_count_ > 0 ? read_info_->get_schema_rowkey_count() : INT32_MIN;
     const ObColumnIndexArray &cols_index = read_info_->get_columns_index();
+    // A filter usually needs only one or two of the scan's projected columns.
+    // Keep the sequential cluster decoder for wider output projections.
+    const bool narrow_projection = cols_projector.count() <= 2 &&
+                                   cols_projector.count() < read_info_->get_request_count();
     for (int64_t idx = 0; OB_SUCC(ret) && idx < row_cap; ++idx) {
       row_idx = row_ids[idx];
       if (OB_UNLIKELY(row_idx < 0 || row_idx >= header_->row_count_)) {
         ret = OB_ERR_UNEXPECTED;
-      } else if (OB_FAIL(flat_row_reader_.read_row(
+      } else if (!narrow_projection && OB_FAIL(flat_row_reader_.read_row(
           data_begin_ + index_data_[row_idx],
           index_data_[row_idx + 1] - index_data_[row_idx],
           read_info_,
@@ -861,8 +865,15 @@ int ObMicroBlockReader::get_rows(
         for (int64_t i = 0; OB_SUCC(ret) && i < cols_projector.count(); ++i) {
           common::ObDatum &datum = datum_infos.at(i).datum_ptr_[idx + datum_offset];
           int32_t col_idx = cols_projector.at(i);
-          if (col_idx >= read_info_->get_request_count()) {
+          if (col_idx < 0 || col_idx >= read_info_->get_request_count()) {
             ret = OB_ERR_UNEXPECTED;
+          } else if (narrow_projection && cols_index.at(col_idx) < 0) {
+            row_buf.storage_datums_[col_idx].set_nop();
+          } else if (narrow_projection && OB_FAIL(flat_row_reader_.read_column(
+                     data_begin_ + index_data_[row_idx], index_data_[row_idx + 1] - index_data_[row_idx],
+                     cols_index.at(col_idx), row_buf.storage_datums_[col_idx]))) {
+          }
+          if (OB_FAIL(ret)) {
           } else if (OB_UNLIKELY(trans_col_idx == cols_index.at(col_idx))) {
             datum.set_int(-row_buf.storage_datums_[col_idx].get_int());
           } else if (row_buf.storage_datums_[col_idx].is_null()) {

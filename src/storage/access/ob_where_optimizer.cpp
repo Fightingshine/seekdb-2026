@@ -118,9 +118,10 @@ int ObWhereOptimizer::analyze_impl(sql::ObPushdownFilterExecutor &filter, bool &
         reordered = true;
       }
     }
-  } else if (filter.is_logic_op_node()) {
+  }
+  if (filter.is_logic_op_node()) {
     for (int64_t i = 0; OB_SUCC(ret) && i < child_cnt; ++i) {
-      if (OB_FAIL(analyze_impl(*children[i], reordered))) {
+      if (children[i]->is_logic_op_node() && OB_FAIL(analyze_impl(*children[i], reordered))) {
       }
     }
   }
@@ -144,12 +145,14 @@ void ObWhereOptimizer::judge_filter_whether_enable_reorder(sql::ObPushdownFilter
     // do nothing
   } else if (filter->is_logic_op_node()) {
     bool enable_reorder = true;
-    for (int64_t i = 0; i < filter->get_child_count(); ++i) { // enable reorder of this filter if all childs are not logic op nodes
+    for (int64_t i = 0; i < filter->get_child_count(); ++i) {
       sql::ObPushdownFilterExecutor *child = filter->get_childs()[i];
       if (child->is_logic_op_node()) {
-        enable_reorder = false;
         judge_filter_whether_enable_reorder(child);
-      } else if (child->is_sample_node()) {
+        // Keep subtrees with sampling or runtime/external state in source order.
+        enable_reorder = enable_reorder && filter->is_logic_and_node()
+                         && child->is_logic_or_node() && child->is_enable_reorder();
+      } else if (child->is_sample_node() || child->is_filter_dynamic_node() || child->is_external_filter_node()) {
         enable_reorder = false;
       }
     }

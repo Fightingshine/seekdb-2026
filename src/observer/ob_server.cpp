@@ -1766,6 +1766,7 @@ int ObServer::wait_no_client()
                  0, MAXDWORD, MAXDWORD, &ov)) {
     FLOG_INFO("no clients remaining, exiting");
     net_frame_.sql_nio_stop();
+    session_mgr_.close_idle_session_pool();
     _Exit(0);
   } else {
     ret = OB_ERROR;
@@ -1775,6 +1776,7 @@ int ObServer::wait_no_client()
   if (flock(clients_fd_, LOCK_EX) == 0) {
     FLOG_INFO("no clients remaining, exiting");
     net_frame_.sql_nio_stop();
+    session_mgr_.close_idle_session_pool();
     _Exit(0);
   } else {
     ret = OB_ERROR;
@@ -1815,6 +1817,7 @@ int ObServer::wait()
   if (in_process_) {
     return stop();
   }
+  session_mgr_.close_idle_session_pool();
   _Exit(0);
   return ret;
 #endif
@@ -2031,8 +2034,7 @@ int ObServer::set_running_mode()
 {
   int ret = OB_SUCCESS;
   const int64_t memory_budget = GMEMCONF.get_server_memory_budget();
-  const int64_t cnt = config::cpu_count();
-  const int64_t cpu_cnt = cnt > 0 ? cnt : common::get_cpu_num();
+  const int64_t cpu_cnt = common::get_cpu_count();
   if (memory_budget < lib::ObRunningModeConfig::MINI_MEM_UPPER) {
     LOG_INFO("observer start with mini_mode", K(memory_budget));
     lib::update_mini_mode(memory_budget, cpu_cnt);

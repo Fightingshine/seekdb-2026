@@ -27,6 +27,7 @@ namespace oceanbase
 namespace common
 {
 
+int64_t get_effective_cpu_count();
 int64_t get_cpu_count();
 
 enum class CpuFlag { SSE4_2 = 0, AVX, AVX2, AVX512BW, NEON, MAX };

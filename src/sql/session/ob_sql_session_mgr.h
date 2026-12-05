@@ -18,6 +18,7 @@
 #define _OCEABASE_SQL_SESSION_OB_SQL_SESSION_MGR_H_
 
 #include "lib/container/ob_concurrent_bitset.h"
+#include "lib/lock/ob_spin_lock.h"
 #include "query/ob_i_active_snapshot_service.h"
 #include "query/session/ob_deadlock_session.h"
 #include "query/session/ob_free_session_ctx.h"
@@ -113,6 +114,7 @@ public:
   // Kill every active session during server shutdown.
   int kill_all_sessions(bool force_kill);
   void wait_sessions_drained();
+  void close_idle_session_pool() { sessinfo_map_.clean_sessions(); }
 
   /**
    * @brief timing clean time out session
@@ -140,12 +142,10 @@ private:
   class ValueAlloc
   {
   public:
-    ValueAlloc()
-      : active_count_(0),
-        alloc_total_count_(0),
-        free_total_count_(0)
-    {}
-    ~ValueAlloc() {}
+    ValueAlloc() = default;
+    ~ValueAlloc() { clean_sessions(); }
+    int clean_sessions();
+    void open_pool() const { pool_open_ = true; }
     ObSQLSessionInfo* alloc_value();
     void free_value(ObSQLSessionInfo *sess);
     int64_t count() const { return ATOMIC_LOAD(&active_count_); }
@@ -162,9 +162,16 @@ private:
       }
     }
   private:
-    int64_t active_count_;
-    volatile int64_t alloc_total_count_;
-    volatile int64_t free_total_count_;
+    // Only raw object storage is retained. Session-owned arenas, statements
+    // and transaction state are destroyed before another login can use a slot.
+    static constexpr int64_t MAX_SLOTS = (8L << 20) / sizeof(ObSQLSessionInfo);
+    static_assert(MAX_SLOTS > 0, "a session exceeds the entire pool budget");
+    common::ObSpinLock pool_lock_;
+    void *slots_[MAX_SLOTS];
+    int64_t size_ = 0;
+    int64_t pool_hits_ = 0;
+    int64_t active_count_ = 0;
+    mutable bool pool_open_ = true;
   };
 
 #ifdef OB_USE_ASAN
