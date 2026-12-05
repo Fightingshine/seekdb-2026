@@ -19,6 +19,7 @@
 #include <optional>
 #include "sql/engine/expr/ob_expr_json_func_helper.h"
 #include "ob_expr_json_native_path.h"
+#include "sql/engine/ob_exec_context.h"
 
 using namespace oceanbase::common;
 using namespace oceanbase::sql;
@@ -66,45 +67,157 @@ int ObExprJsonContains::calc_result_typeN(ObExprResType &type,
   return ret;
 }
 
-int ObExprJsonContains::eval_json_contains(const ObExpr &expr, ObEvalCtx &ctx, ObDatum &res)
+namespace
 {
-  INIT_SUCC(ret);
+// Keep descriptor scratch bounded. Larger arrays and extended numeric or
+// temporal types use the full comparator and its conversion/error rules.
+struct FlatJsonValues
+{
+  static constexpr int64_t CAPACITY = 16;
+  common::json::FlatScalar entries_[CAPACITY];
+  int64_t count_ = -1;
+  const uint8_t *bytes_ = nullptr;
+
+  void decode(rust::Slice<const uint8_t> data, bool require_array)
+  {
+    bytes_ = data.data();
+    count_ = common::json::flat_json_scalars(data, require_array,
+        rust::Slice<common::json::FlatScalar>(entries_, CAPACITY));
+  }
+
+  bool contains(const FlatJsonValues &candidate) const
+  {
+    bool subset = true;
+    for (int64_t i = 0; subset && i < candidate.count_; ++i) {
+      const auto &needle = candidate.entries_[i];
+      bool found = false;
+      for (int64_t j = 0; !found && j < count_; ++j) {
+        const auto &item = entries_[j];
+        if (item.kind == needle.kind) {
+          if (item.kind == common::json::FlatScalarKind::String) {
+            found = item.length == needle.length
+                && 0 == MEMCMP(bytes_ + item.value, candidate.bytes_ + needle.value, item.length);
+          } else {
+            found = item.value == needle.value;
+          }
+        }
+      }
+      subset = found;
+    }
+    return subset;
+  }
+};
+
+struct ContainsCandidate
+{
+  std::optional<rust::Box<common::json::Query>> query_;
+  FlatJsonValues flat_;
+  bool is_null_ = false;
+  bool ready_ = false;
+};
+
+class JsonContainsCtx : public ObExprOperatorCtx
+{
+public:
+  ~JsonContainsCtx()
+  {
+    LOG_TRACE("JSON_CONTAINS execution counts", K(fast_rows_), K(fallback_rows_));
+  }
+  ContainsCandidate candidate_;
+  JsonPathCache paths_;
+  int64_t fast_rows_ = 0;
+  int64_t fallback_rows_ = 0;
+};
+
+int get_contains_ctx(const ObExpr &expr, ObEvalCtx &ctx, std::optional<JsonContainsCtx> &local,
+                     JsonContainsCtx *&cache)
+{
+  int ret = OB_SUCCESS;
+  if (!ctx.exec_ctx_.is_expr_op_ctx_inited() || expr.expr_ctx_id_ >= ctx.exec_ctx_.get_expr_op_size()) {
+    cache = &local.emplace();
+  } else if (OB_ISNULL(cache = static_cast<JsonContainsCtx *>(
+                 ctx.exec_ctx_.get_expr_op_ctx(expr.expr_ctx_id_)))) {
+    ret = ctx.exec_ctx_.create_expr_op_ctx(expr.expr_ctx_id_, cache);
+  }
+  return ret;
+}
+
+int eval_contains_row(const ObExpr &expr, ObEvalCtx &ctx, JsonContainsCtx &cache, ObDatum &res)
+{
+  int ret = OB_SUCCESS;
   bool is_null_result = false;
   ObEvalCtx::TempAllocGuard tmp_alloc_g(ctx);
   MultimodeAlloctor temp_allocator(tmp_alloc_g.get_allocator());
   std::optional<rust::Box<common::json::Query>> json_target;
-  std::optional<rust::Box<common::json::Query>> json_candidate;
-  if (OB_FAIL(get_native_json_query(
-          expr, ctx, temp_allocator, 0, json_target, is_null_result))) {
+  FlatJsonValues target;
+  ObExpr &arg = *expr.args_[0];
+  // Borrow in-row binary documents. Delta LOBs need the materialized view
+  // produced by the generic JSON evaluator.
+  if (expr.arg_cnt_ == 2 && arg.datum_meta_.type_ == ObJsonType) {
+    ObDatum *datum = nullptr;
+    bool partial = false;
+    ObString binary;
+    if (OB_FAIL(arg.eval(ctx, datum))) {
+    } else if (datum->is_null()) {
+      is_null_result = true;
+    } else if (OB_FAIL(ObJsonExprHelper::is_allow_partial_update(expr, ctx, datum->get_string(), partial))) {
+    } else if (!partial) {
+      if (OB_FAIL(ObJsonExprHelper::get_json_or_str_data(&arg, ctx, temp_allocator, binary, is_null_result))) {
+      } else if (!is_null_result) {
+        target.decode(rust::Slice<const uint8_t>(
+            reinterpret_cast<const uint8_t *>(binary.ptr()), binary.length()), true);
+      }
+    }
+  }
+
+  // An execution context owns the cached bytes. Dynamic parameters supplied
+  // by a nested-loop rescan are deliberately excluded by is_static_const_.
+  ContainsCandidate local;
+  ContainsCandidate &candidate = expr.args_[1]->is_static_const_ ? cache.candidate_ : local;
+  if (OB_FAIL(ret)) {
+  } else if (target.count_ < 0 && !is_null_result && OB_FAIL(get_native_json_query(
+                 expr, ctx, temp_allocator, 0, json_target, is_null_result))) {
   } else if (!ObJsonExprHelper::is_convertible_to_json(expr.args_[1]->datum_meta_.type_)) {
     ret = OB_ERR_INVALID_TYPE_FOR_JSON;
     LOG_USER_ERROR(OB_ERR_INVALID_TYPE_FOR_JSON, 2, N_JSON_CONTAINS);
-  } else if (!is_null_result && OB_FAIL(get_native_json_query(
-                 expr, ctx, temp_allocator, 1, json_candidate, is_null_result))) {
+  } else if (!is_null_result && !candidate.ready_) {
+    if (OB_FAIL(get_native_json_query(expr, ctx, temp_allocator, 1, candidate.query_, candidate.is_null_))) {
+    } else {
+      if (expr.arg_cnt_ == 2 && !candidate.is_null_) {
+        candidate.flat_.decode((*candidate.query_)->document_bytes(), false);
+      }
+      candidate.ready_ = true;
+    }
   }
+  is_null_result |= candidate.is_null_;
 
   common::json::BoolResult comparison = common::json::BoolResult();
-  if (!is_null_result && OB_SUCC(ret) && expr.arg_cnt_ == 3) {
-    JsonPathCache ctx_cache;
-    JsonPathCache *path_cache = get_native_path_cache_ctx(expr.expr_ctx_id_, &ctx.exec_ctx_);
-    path_cache = ((path_cache != NULL) ? path_cache : &ctx_cache);
-    ObDatum *path_data = NULL;
-    if (OB_FAIL(temp_allocator.eval_arg(expr.args_[2], ctx, path_data))) {
-    } else if (expr.args_[2]->datum_meta_.type_ == ObNullType || path_data->is_null()) {
-      is_null_result = true;
+  if (OB_SUCC(ret) && !is_null_result && target.count_ >= 0 && candidate.flat_.count_ >= 0) {
+    comparison.value = target.contains(candidate.flat_);
+    ++cache.fast_rows_;
+  } else if (OB_SUCC(ret) && !is_null_result) {
+    ++cache.fallback_rows_;
+    if (!json_target.has_value() && OB_FAIL(get_native_json_query(expr, ctx, temp_allocator, 0,
+                                                                 json_target, is_null_result))) {
+    } else if (expr.arg_cnt_ == 2) {
+      comparison = (*json_target)->contains(**candidate.query_);
     } else {
-      ObString path_val = path_data->get_string();
-      const common::json::Path *json_path = NULL;
-      if (OB_FAIL(ObJsonExprHelper::get_json_or_str_data(
-              expr.args_[2], ctx, temp_allocator, path_val, is_null_result))) {
-      } else if (OB_FAIL(find_and_add_native_path_cache(
-                     path_cache, json_path, path_val, 2, false))) {
+      ObDatum *path_data = NULL;
+      if (OB_FAIL(temp_allocator.eval_arg(expr.args_[2], ctx, path_data))) {
+      } else if (expr.args_[2]->datum_meta_.type_ == ObNullType || path_data->is_null()) {
+        is_null_result = true;
       } else {
-        comparison = (*json_target)->contains_at_path(**json_candidate, *json_path);
+        ObString path_val = path_data->get_string();
+        const common::json::Path *json_path = NULL;
+        if (OB_FAIL(ObJsonExprHelper::get_json_or_str_data(
+                expr.args_[2], ctx, temp_allocator, path_val, is_null_result))) {
+        } else if (OB_FAIL(find_and_add_native_path_cache(
+                       &cache.paths_, json_path, path_val, 2, false))) {
+        } else {
+          comparison = (*json_target)->contains_at_path(**candidate.query_, *json_path);
+        }
       }
     }
-  } else if (!is_null_result && OB_SUCC(ret)) {
-    comparison = (*json_target)->contains(**json_candidate);
   }
 
   if (OB_FAIL(ret)) {
@@ -123,6 +236,45 @@ int ObExprJsonContains::eval_json_contains(const ObExpr &expr, ObEvalCtx &ctx, O
   return ret;
 }
 
+} // namespace
+
+int ObExprJsonContains::eval_json_contains(const ObExpr &expr, ObEvalCtx &ctx, ObDatum &res)
+{
+  int ret = OB_SUCCESS;
+  std::optional<JsonContainsCtx> local;
+  JsonContainsCtx *cache = nullptr;
+  if (OB_FAIL(get_contains_ctx(expr, ctx, local, cache))) {
+  } else {
+    ret = eval_contains_row(expr, ctx, *cache, res);
+  }
+  return ret;
+}
+
+int ObExprJsonContains::eval_json_contains_batch(const ObExpr &expr, ObEvalCtx &ctx,
+                                                 const ObBitVector &skip, int64_t size)
+{
+  int ret = OB_SUCCESS;
+  std::optional<JsonContainsCtx> local;
+  JsonContainsCtx *cache = nullptr;
+  if (OB_FAIL(get_contains_ctx(expr, ctx, local, cache))) {
+  } else if (OB_FAIL(expr.args_[0]->eval_batch(ctx, skip, size))) {
+  } else {
+    ObEvalCtx::BatchInfoScopeGuard guard(ctx);
+    ObBitVector &flags = expr.get_evaluated_flags(ctx);
+    ObDatum *results = expr.locate_batch_datums(ctx);
+    for (int64_t i = 0; OB_SUCC(ret) && i < size; ++i) {
+      if (!skip.at(i) && !flags.at(i)) {
+        guard.set_batch_idx(i);
+        if (OB_FAIL(eval_contains_row(expr, ctx, *cache, results[i]))) {
+        } else {
+          flags.set(i);
+        }
+      }
+    }
+  }
+  return ret;
+}
+
 int ObExprJsonContains::cg_expr(ObExprCGCtx &expr_cg_ctx,
                                 const ObRawExpr &raw_expr,
                                 ObExpr &rt_expr) const
@@ -130,6 +282,7 @@ int ObExprJsonContains::cg_expr(ObExprCGCtx &expr_cg_ctx,
   UNUSED(expr_cg_ctx);
   UNUSED(raw_expr);
   rt_expr.eval_func_ = eval_json_contains;
+  rt_expr.eval_batch_func_ = eval_json_contains_batch;
   return OB_SUCCESS;
 }
 

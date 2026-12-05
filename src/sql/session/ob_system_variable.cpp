@@ -419,7 +419,7 @@ int ObBasicSysVar::session_update(ObExecContext &ctx,
   } else {}
 
   if (OB_FAIL(ret)) {
-  } else if (OB_FAIL(session->update_sys_variable_by_name(set_var.var_name_, val))) {
+  } else if (OB_FAIL(session->update_sys_variable(get_type(), val))) {
     if (OB_LIKELY(OB_ERR_SYS_VARIABLE_UNKNOWN == ret)) {
       LOG_USER_ERROR(OB_ERR_SYS_VARIABLE_UNKNOWN, set_var.var_name_.length(), set_var.var_name_.ptr());
     } else {
@@ -2095,7 +2095,7 @@ int ObSysVarOnUpdateFuncs::update_tx_isolation(ObExecContext &ctx,
   ObTxIsolationLevel isolation = transaction::tx_isolation_from_str(var_val);
   bool for_next_trans = (set_var.set_scope_ == ObSetVar::SET_SCOPE_NEXT_TRANS);
 
-  LOG_INFO("update tx_isolation", K(var_name), K(var_val), K(for_next_trans), K(isolation));
+  LOG_TRACE("update tx_isolation", K(var_name), K(var_val), K(for_next_trans), K(isolation));
   if (OB_ISNULL(session)) {
     ret = OB_ERR_UNEXPECTED;
   } else if (ObTxIsolationLevel::INVALID == isolation) {

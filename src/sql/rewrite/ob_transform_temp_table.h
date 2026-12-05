@@ -30,10 +30,11 @@ namespace sql
 class ObTransformTempTable : public ObTransformRule
 {
 public:
-  explicit ObTransformTempTable(ObTransformerCtx *ctx)
+  explicit ObTransformTempTable(ObTransformerCtx *ctx, bool inline_single_ref_only = false)
   : ObTransformRule(ctx, TransMethod::ROOT_ONLY, T_MATERIALIZE),
     allocator_("TempTable"),
-    trans_param_(NULL) {}
+    trans_param_(NULL),
+    inline_single_ref_only_(inline_single_ref_only) {}
 
   virtual ~ObTransformTempTable();
 
@@ -336,6 +337,7 @@ public:
 private:
   ObArenaAllocator allocator_;
   TempTableTransParam *trans_param_;
+  const bool inline_single_ref_only_;
 };
 }//namespace sql
 }//namespace oceanbase

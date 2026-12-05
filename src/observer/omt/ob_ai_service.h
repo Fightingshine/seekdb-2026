@@ -64,11 +64,13 @@ public:
 protected:
   void run1() override;
 private:
-  int process_one_round_(bool &did_work, int64_t &next_wait_us);
-  void wait_for_work_(const int64_t wait_us);
+  bool acquire_picker_();
+  void release_picker_(const int64_t wait_us);
   bool is_inited_;
   common::ObThreadCond worker_cond_;
-  bool wakeup_pending_;
+  bool picker_active_;
+  int64_t next_probe_ts_; // Monotonic microseconds, protected by worker_cond_.
+  bool startup_recovery_done_; // Protected by worker_cond_.
   DISALLOW_COPY_AND_ASSIGN(ObAiService);
 };
 

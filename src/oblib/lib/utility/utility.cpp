@@ -1625,6 +1625,7 @@ int start_daemon(const char *pidfile, bool skip_daemon)
       long pid = 0;
       if (OB_FAIL(read_pid(pidfile, pid))) {
       } else {
+        ret = OB_ERROR;
         LOG_ERROR("process is running", K(pid));
       }
       close(fd);

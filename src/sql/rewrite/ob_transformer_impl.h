@@ -124,7 +124,7 @@ public:
   }
   int get_cost_based_trans_happened(TRANSFORM_TYPE type, bool &trans_happened) const;
 
-  int choose_rewrite_rules(ObDMLStmt *stmt, uint64_t &need_types);
+  int choose_rewrite_rules(ObDMLStmt *stmt, uint64_t &need_types, bool &inline_single_ref_only);
 
   static int update_enable_types(TRANSFORM_TYPE type,
                                   uint64_t &enable_types,
@@ -140,7 +140,8 @@ public:
       contain_json_table_(false),
       contain_fulltext_search_(false),
       contain_dml_with_doc_id_(false),
-      contain_vec_index_approx_(false)
+      contain_vec_index_approx_(false),
+      contain_temp_table_(false)
     {}
 
     bool all_found() const {
@@ -162,6 +163,7 @@ public:
     bool contain_fulltext_search_;
     bool contain_dml_with_doc_id_;
     bool contain_vec_index_approx_;
+    bool contain_temp_table_;
   };
   static int check_stmt_functions(const ObDMLStmt *stmt, StmtFunc &func);
   int check_temp_table_functions(ObDMLStmt *stmt, StmtFunc &func);

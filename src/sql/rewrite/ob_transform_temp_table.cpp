@@ -47,7 +47,12 @@ int ObTransformTempTable::transform_one_stmt(common::ObIArray<ObParentDMLStmt> &
   int ret = OB_SUCCESS;
   bool is_happened = false;
   // Current stmt is root stmt when rewriting
-  if (parent_stmts.empty()) {
+  if (parent_stmts.empty() && inline_single_ref_only_) {
+    ObArray<TempTableInfo> temp_table_infos;
+    if (OB_FAIL(stmt->collect_temp_table_infos(temp_table_infos))) {
+    } else if (OB_FAIL(try_inline_temp_table(stmt, temp_table_infos, trans_happened))) {
+    }
+  } else if (parent_stmts.empty()) {
     is_happened = false;
     void *buf = NULL;
     if (OB_UNLIKELY(NULL != trans_param_)) {
@@ -182,9 +187,13 @@ int ObTransformTempTable::try_inline_temp_table(ObDMLStmt *stmt,
     OPT_TRACE("try to inline temp table:", helper.temp_table_query_);
     if (OB_ISNULL(helper.temp_table_query_)) {
       ret = OB_ERR_UNEXPECTED;
+    } else if (inline_single_ref_only_ &&
+               (helper.table_items_.count() != 1 || helper.temp_table_query_->is_recursive_union() ||
+                helper.temp_table_query_->get_stmt_hint().get_no_rewrite_hint() != nullptr)) {
+      // Preserve shared, recursive and explicitly guarded query blocks.
     } else if (OB_FAIL(check_stmt_size(helper.temp_table_query_, stmt_size, is_oversize_stmt))) {
     } else if (OB_FAIL(ObTransformUtils::check_inline_temp_table_valid(helper.temp_table_query_, can_inline))) {
-    } else if (OB_FAIL(helper.temp_table_query_->is_query_deterministic(can_inline))) {
+    } else if (can_inline && OB_FAIL(helper.temp_table_query_->is_query_deterministic(can_inline))) {
     } else if (OB_FAIL(check_has_for_update(helper, has_for_update))) {
     } else if (!can_inline) {
       // do nothing

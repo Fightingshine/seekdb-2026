@@ -5195,7 +5195,10 @@ int ObJoinOrder::convert_subplan_scan_order_item(ObLogPlan &plan,
       OB_ISNULL(plan.get_stmt())) {
     ret = OB_ERR_UNEXPECTED;
   }
-  for (int64_t i = 0; OB_SUCC(ret) && i < input_order.count(); ++i) {
+  // APPROXIMATE orders candidates by index scores. An outer query may
+  // evaluate the same distance expression with different precision, so its
+  // windows and sorts require a fresh ordering of the returned candidates.
+  for (int64_t i = 0; OB_SUCC(ret) && !child_stmt->has_vec_approx() && i < input_order.count(); ++i) {
     ObRawExpr *temp_expr = NULL;
     if (OB_ISNULL(input_order.at(i).expr_)) {
       ret = OB_ERR_UNEXPECTED;

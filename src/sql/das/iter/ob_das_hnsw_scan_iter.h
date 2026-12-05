@@ -372,6 +372,8 @@ private:
   int process_adaptor_state_pre_filter_brute_force(ObVectorQueryAdaptorResultContext *ada_ctx, ObPluginVectorIndexAdaptor* adaptor,
                                                     int64_t *&brute_vids, int& brute_cnt, bool& need_complete_data, 
                                                     bool check_need_complete_data = true);
+  int refine_cosine_cutoff(const int64_t *vids, int64_t count, const float *inc, const float *snap,
+                           double cutoff, double margin, ObSimpleMaxHeap &heap);
   int process_adaptor_state_pre_filter_brute_force_not_bq(ObVectorQueryAdaptorResultContext *ada_ctx, ObPluginVectorIndexAdaptor* adaptor,
                                                     int64_t *&brute_vids, int& brute_cnt, bool& need_complete_data, 
                                                     bool check_need_complete_data = true);                                                  
@@ -384,6 +386,8 @@ private:
   int set_rowkey_by_vid(ObNewRow *row);
   int set_func_lookup_rowkey(ObRowkey &rowkey);
   int filter_func_lookup_iter(bool is_vectorized, bool& filter_res);
+  bool can_batch_filter_by_rowkey() const;
+  int filter_rowkey_batch(int64_t begin, int64_t size);
   int filter_by_index_back(int64_t vid, ObNewRow *row, bool is_vectorized, bool& filter_res);
   int post_query_vid_with_filter(ObVectorQueryAdaptorResultContext *ada_ctx, 
                                 ObPluginVectorIndexAdaptor* adaptor, 
@@ -509,7 +513,6 @@ private:
   static const uint64_t MAX_OPTIMIZE_BATCH_COUNT = 16;
   static const uint64_t MAX_HNSW_BRUTE_FORCE_SIZE = 20000;
   static const int32_t CHANGE_PATH_WINDOW_SIZE = 30;
-  static constexpr double DECAY_FACTOR = 0.5;
   static const uint64_t MIN_BQ_REORDER_SIZE_FOR_BRUTE_FORCE = 100;
 
 private:
@@ -672,6 +675,7 @@ public:
   double value_at(uint64_t idx) const;
   bool is_snap(uint64_t idx) const;
   uint64_t get_size() const { return size_; }
+  void clear() { size_ = 0; }
   int release();
 
 private:

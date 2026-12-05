@@ -2884,7 +2884,16 @@ int ObDASIterUtils::create_cache_lookup_sub_tree(ObTableScanParam &scan_param,
     lookup_param.max_size_ = lookup_rtdef->eval_ctx_->is_vectorized() ? lookup_rtdef->eval_ctx_->max_batch_size_ : 1;
     lookup_param.eval_ctx_ = lookup_rtdef->eval_ctx_;
     lookup_param.exec_ctx_ = &lookup_rtdef->eval_ctx_->exec_ctx_;
-    lookup_param.default_batch_row_count_ = lookup_batch_size;
+    // Bound read-ahead on a score-ordered FTS stream: a prefix TOP-N may
+    // finish after the current batch of qualifying rows. Both the doc-id
+    // mapping and the base-table lookup preserve this stream's order.
+    const ObDASBaseCtDef *source = index_ctdef->op_type_ == DAS_OP_IR_AUX_LOOKUP
+        ? static_cast<const ObDASIRAuxLookupCtDef *>(index_ctdef)->get_doc_id_scan_ctdef()
+        : index_ctdef;
+    const bool ranked_fts = source->op_type_ == DAS_OP_SORT && source->children_cnt_ == 1 &&
+                            source->children_[0]->op_type_ == DAS_OP_IR_SCAN;
+    lookup_param.default_batch_row_count_ = ranked_fts && lookup_rtdef->eval_ctx_->is_vectorized()
+        ? std::min(lookup_batch_size, lookup_param.max_size_) : lookup_batch_size;
     lookup_param.index_ctdef_ = index_ctdef;
     lookup_param.index_rtdef_ = index_rtdef;
     lookup_param.lookup_ctdef_ = lookup_ctdef;

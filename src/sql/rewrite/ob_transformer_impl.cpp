@@ -210,6 +210,7 @@ int ObTransformerImpl::do_transform(ObDMLStmt *&stmt)
   int ret = OB_SUCCESS;
   uint64_t need_types = ObTransformRule::ALL_TRANSFORM_RULES;
   bool transformation_enabled = true;
+  bool inline_single_ref_only = false;
   ObQueryCtx *query_ctx = NULL;
   int iter_count = max_iteration_count_;
   bool is_outline = false;
@@ -219,9 +220,21 @@ int ObTransformerImpl::do_transform(ObDMLStmt *&stmt)
   } else if (OB_FAIL(ctx_->session_info_->is_transformation_enabled(transformation_enabled))) {
   } else if (!transformation_enabled || query_ctx->get_global_hint().disable_query_transform()) {
     /*do nothing*/
-  } else if (OB_FAIL(choose_rewrite_rules(stmt, need_types))) {
-  } else if (need_types == 0) {
+  } else if (OB_FAIL(choose_rewrite_rules(stmt, need_types, inline_single_ref_only))) {
+  } else if ((need_types & needed_transform_types_) == 0) {
     // do nothing
+  } else if (inline_single_ref_only) {
+    // Keep the individual search query blocks intact. The regular CTE rule
+    // also extracts common subexpressions and prunes projections.
+    ObTransformTempTable rule(ctx_, true);
+    rule.set_transformer_type(TEMP_TABLE_OPTIMIZATION);
+    if (OB_FAIL(rule.transform(stmt, needed_transform_types_))) {
+    } else if (rule.get_trans_happened()) {
+      if (OB_FAIL(stmt->formalize_query_ref_exprs())) {
+      } else if (OB_FAIL(stmt->formalize_stmt_expr_reference(ctx_->expr_factory_, ctx_->session_info_))) {
+      } else if (OB_FAIL(stmt->formalize_stmt(ctx_->session_info_, false))) {
+      }
+    }
   } else {
     if (!query_ctx->get_injected_random_status()) {
       is_outline = query_ctx->get_query_hint().has_outline_data();
@@ -520,11 +533,12 @@ void ObTransformerImpl::print_trans_stat()
   }
 }
 
-int ObTransformerImpl::choose_rewrite_rules(ObDMLStmt *stmt, uint64_t &need_types)
+int ObTransformerImpl::choose_rewrite_rules(ObDMLStmt *stmt, uint64_t &need_types, bool &inline_single_ref_only)
 {
   int ret = OB_SUCCESS;
   uint64_t disable_list = 0;
   StmtFunc func;
+  inline_single_ref_only = false;
   ObSqlCtx *sql_ctx = NULL;
   if (OB_ISNULL(stmt)
       || OB_ISNULL(ctx_->exec_ctx_)
@@ -538,6 +552,11 @@ int ObTransformerImpl::choose_rewrite_rules(ObDMLStmt *stmt, uint64_t &need_type
   } else {
     if (func.contain_geometry_values_ || func.contain_fulltext_search_ || func.contain_vec_index_approx_) {
       disable_list = ObTransformRule::ALL_TRANSFORM_RULES;
+      if (func.contain_temp_table_ && stmt->is_select_stmt() && !func.contain_geometry_values_
+          && !func.contain_for_update_ && stmt->get_stmt_hint().get_no_rewrite_hint() == nullptr) {
+        inline_single_ref_only = true;
+        disable_list &= ~(1ULL << TEMP_TABLE_OPTIMIZATION);
+      }
     }
     if (func.contain_enum_set_values_) {
       uint64_t enum_set_enable_list = 0;
@@ -603,6 +622,8 @@ int ObTransformerImpl::check_temp_table_functions(ObDMLStmt *stmt, StmtFunc &fun
   } else if (OB_ISNULL(stmt)) {
     ret = OB_ERR_UNEXPECTED;
   } else if (OB_FAIL(stmt->collect_temp_table_infos(temp_table_infos))) {
+  } else {
+    func.contain_temp_table_ = !temp_table_infos.empty();
   }
   for(int64_t i = 0; OB_SUCC(ret) && !func.all_found() && i < temp_table_infos.count(); ++i) {
     ObDMLStmt *child_stmt = temp_table_infos.at(i).temp_table_query_;

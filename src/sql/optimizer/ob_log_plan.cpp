@@ -6277,6 +6277,19 @@ int ObLogPlan::allocate_sort_and_exchange_as_top(ObLogicalOperator *&top,
         (need_sort || is_local_order)) {
       int64_t real_prefix_pos = need_sort && !is_local_order ? prefix_pos : 0;
       bool real_local_order = need_sort ? false : is_local_order;
+      if (topn_expr != nullptr && hash_sortkey == nullptr && sort_keys.count() > 1 &&
+          top->get_type() == LOG_TABLE_SCAN && !top->is_distributed() && top->get_parallel() == 1) {
+        ObLogTableScan *scan = static_cast<ObLogTableScan *>(top);
+        const ObTextRetrievalInfo &tr = scan->get_text_retrieval_info();
+        if (scan->is_text_retrieval_scan() && tr.need_sort() && tr.topk_limit_expr_ == nullptr &&
+            tr.sort_key_.expr_ == sort_keys.at(0).expr_ &&
+            tr.sort_key_.order_type_ == sort_keys.at(0).order_type_ &&
+            !scan->get_table_partition_info()->get_table_access_plan().is_partitioned()) {
+          // The score-ordered stream can stop after the group containing the Kth
+          // qualifying row. Sort the entire boundary group on the remaining keys.
+          real_prefix_pos = 1;
+        }
+      }
       if (OB_FAIL(allocate_sort_as_top(top,
                                        sort_keys,
                                        real_prefix_pos,
@@ -12760,16 +12773,26 @@ int ObLogPlan::try_push_topn_into_text_retrieval_scan(ObLogicalOperator *&top,
   } else if (OB_FALSE_IT(table_scan = static_cast<ObLogTableScan*>(top))) {
   } else if (!table_scan->is_text_retrieval_scan() || table_scan->use_index_merge()) {
     // do nothing
-  } else if (table_scan->get_filter_exprs().count() != 0 ||
-             table_scan->get_pushdown_filter_exprs().count() != 0) {
-    // do nothing, topn pushdown requires that only match filter exists on the base table.
+  } else if ((!table_scan->get_filter_exprs().empty() || !table_scan->get_pushdown_filter_exprs().empty()) &&
+             (need_exchange || table_scan->is_distributed() || table_scan->get_parallel() != 1 ||
+              table_scan->get_table_partition_info() == nullptr ||
+              table_scan->get_table_partition_info()->get_table_access_plan().is_partitioned())) {
+    // Multiple independently ranked input streams require a merging sort.
   } else if (sort_keys.count() >= 1 && OB_NOT_NULL(sort_keys.at(0).expr_) &&
              sort_keys.at(0).expr_ == table_scan->get_text_retrieval_info().match_expr_) {
-    // only accept match expr as prefix sort key.
-    has_multi_sort_keys = sort_keys.count() == 1 ? false : true;
-    need_further_sort = has_multi_sort_keys || table_scan->use_das() || need_exchange;
-    pushed_limit_expr = need_further_sort ? topn_expr : limit_expr;
-    pushed_offset_expr = need_further_sort ? NULL : offset_expr;
+    const bool filtered = !table_scan->get_filter_exprs().empty() ||
+                          !table_scan->get_pushdown_filter_exprs().empty();
+    has_multi_sort_keys = sort_keys.count() > 1;
+    need_further_sort = filtered || has_multi_sort_keys || table_scan->use_das() || need_exchange;
+    // Filters run after the score stream's rowkey lookups. Truncating the
+    // stream before those filters can discard qualified rows, as can dropping
+    // tied scores before an additional ordering key is evaluated.
+    if (!filtered && !has_multi_sort_keys && !is_fetch_with_ties) {
+      pushed_limit_expr = need_further_sort ? topn_expr : limit_expr;
+      pushed_offset_expr = need_further_sort ? nullptr : offset_expr;
+    } else {
+      need_further_sort = true;
+    }
     ObSEArray<OrderItem, 1> tmp_sort_keys;
     table_scan->get_text_retrieval_info().topk_limit_expr_ = pushed_limit_expr;
     table_scan->get_text_retrieval_info().topk_offset_expr_ = pushed_offset_expr;

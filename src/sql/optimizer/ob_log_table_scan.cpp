@@ -163,6 +163,38 @@ int ObLogTableScan::set_range_columns(const ObIArray<ColumnItem> &range_columns)
   return ret;
 }
 
+int ObLogTableScan::cap_vector_topk_card(double &card)
+{
+  int ret = OB_SUCCESS;
+  int64_t limit = -1;
+  int64_t offset = 0;
+  double percent = -1;
+  if (vector_index_info_.topk_limit_expr_ == nullptr) {
+    // This scan has no vector top-k.
+  } else if (OB_ISNULL(access_path_) || OB_ISNULL(table_partition_info_)) {
+    ret = OB_ERR_UNEXPECTED;
+  } else if (OB_FAIL(get_limit_offset_value(nullptr, vector_index_info_.topk_limit_expr_,
+                                            vector_index_info_.topk_offset_expr_, percent, limit, offset))) {
+  } else if (limit >= 0) {
+    // The DAS top-k runs per tablet. Keep the uncapped input for scan costing
+    // and for applying the offset only once when a parent requests fewer rows.
+    const int64_t tablets = table_partition_info_->get_access_targets().get_tablets().count();
+    const double input = access_path_->get_path_output_rows();
+    const double after_offset = std::max(0.0, input - offset);
+    card = std::min(card, std::min(after_offset, static_cast<double>(limit) * tablets));
+  }
+  return ret;
+}
+
+int ObLogTableScan::compute_property(Path *path)
+{
+  int ret = OB_SUCCESS;
+  if (OB_FAIL(ObLogicalOperator::compute_property(path))) {
+  } else if (OB_FAIL(cap_vector_topk_card(card_))) {
+  }
+  return ret;
+}
+
 int ObLogTableScan::do_re_est_cost(EstimateCostInfo &param, double &card, double &op_cost, double &cost)
 {
   int ret = OB_SUCCESS;
@@ -230,6 +262,8 @@ int ObLogTableScan::do_re_est_cost(EstimateCostInfo &param, double &card, double
       }
       card = std::max(card - offset_count_double, 0.0);
     }
+  }
+  if (OB_SUCC(ret) && OB_FAIL(cap_vector_topk_card(card))) {
   }
   return ret;
 }

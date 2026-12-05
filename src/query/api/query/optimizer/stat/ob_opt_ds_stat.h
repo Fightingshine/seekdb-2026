@@ -63,6 +63,8 @@ public:
   struct Key : public common::ObIKVCacheKey
   {
     Key() : table_id_(OB_INVALID_ID),
+            schema_version_(0),
+            size_class_(0),
             partition_hash_(0),
             ds_level_(ObDynamicSamplingLevel::NO_DYNAMIC_SAMPLING),
             sample_block_(0),
@@ -71,7 +73,7 @@ public:
     }
     uint64_t hash() const
     {
-      const uint64_t values[] = {table_id_, partition_hash_, ds_level_, sample_block_, expression_hash_};
+      const uint64_t values[] = {table_id_, schema_version_, size_class_, partition_hash_, ds_level_, sample_block_, expression_hash_};
       return common::murmurhash(values, sizeof(values), 0);
     }
     int hash(uint64_t &result) const { result = hash(); return OB_SUCCESS; }
@@ -80,6 +82,8 @@ public:
       const Key &other_key = reinterpret_cast<const Key&>(other);
       return true &&
              table_id_ == other_key.table_id_ &&
+             schema_version_ == other_key.schema_version_ &&
+             size_class_ == other_key.size_class_ &&
              partition_hash_ == other_key.partition_hash_ &&
              ds_level_ == other_key.ds_level_ &&
              sample_block_ == other_key.sample_block_ &&
@@ -111,17 +115,21 @@ public:
     void reset()
     {
       table_id_ = OB_INVALID_ID;
+      schema_version_ = 0;
+      size_class_ = 0;
       partition_hash_ = 0;
       ds_level_ = ObDynamicSamplingLevel::NO_DYNAMIC_SAMPLING;
       sample_block_ = 0;
       expression_hash_ = 0;
     }
-    TO_STRING_KV(K(table_id_),
+    TO_STRING_KV(K(table_id_), K(schema_version_), K(size_class_),
                  K(partition_hash_),
                  K(ds_level_),
                  K(sample_block_),
                  K(expression_hash_));
     uint64_t table_id_;//sample table id
+    uint64_t schema_version_;
+    uint64_t size_class_;
     uint64_t partition_hash_;//sample table partition hash
     uint64_t ds_level_; //dynamic sampling level
     uint64_t sample_block_;//sample block num

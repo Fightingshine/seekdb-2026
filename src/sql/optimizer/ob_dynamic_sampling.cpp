@@ -73,7 +73,8 @@ int ObDynamicSampling::estimate_table_rowcount(const ObDSTableParam &param,
 {
   int ret = OB_SUCCESS;
   throw_ds_error = false;
-  if (OB_FAIL(get_ds_stat_items(param, ds_result_items))) {
+  if (!param.is_virtual_table_ && OB_FAIL(estimate_table_block_count_and_row_count(param))) {
+  } else if (OB_FAIL(get_ds_stat_items(param, ds_result_items))) {
   } else if (get_ds_item_size() == 0) {
     //all ds item can get from cache.
   } else if (OB_FAIL(do_estimate_table_rowcount(param, throw_ds_error))) {
@@ -450,6 +451,14 @@ int ObDynamicSampling::construct_ds_stat_key(const ObDSTableParam &param,
   } else {
     
     key.table_id_ = param.table_id_;
+    key.schema_version_ = param.schema_version_;
+    // Derive the cache generation from storage before looking up any sampled
+    // stats. DML counters in the statistics tables are flushed asynchronously.
+    // Keep exact counts for tiny tables and four significant bits for larger
+    // ones, so small writes do not fragment the cache on a populated table.
+    const uint64_t rows = std::max<int64_t>(0, memtable_row_count_ + sstable_row_count_);
+    const int shift = rows < 16 ? 0 : 60 - __builtin_clzll(rows);
+    key.size_class_ = (rows >> shift) << shift;
     key.partition_hash_ = murmurhash64A(partition_str.ptr(), partition_str.length(), 0);
     key.ds_level_ = param.ds_level_;
     key.sample_block_ = sample_micro_cnt;
@@ -751,10 +760,8 @@ int ObDynamicSampling::calc_table_sample_block_ratio(const ObDSTableParam &param
   if (param.is_virtual_table_) {
     sample_block_ratio_ = 100.0;
     seed_ = param.degree_ > 1 ? 0 : 1;
-  } else if (OB_UNLIKELY((sample_micro_cnt = get_dynamic_sampling_micro_block_num(param)) < 1 ||
-                         (micro_block_num_ > 0 && memtable_row_count_ + sstable_row_count_ <= 0))) {
+  } else if (OB_UNLIKELY((sample_micro_cnt = get_dynamic_sampling_micro_block_num(param)) < 1)) {
     ret = OB_ERR_UNEXPECTED;
-  } else if (OB_FAIL(estimate_table_block_count_and_row_count(param))) {
   } else if (sstable_row_count_ + memtable_row_count_ <= MAGIC_MAX_AUTO_SAMPLE_SIZE) {
     sample_block_ratio_ = 100.0;
   } else {
@@ -827,6 +834,8 @@ int ObDynamicSampling::estimate_table_block_count_and_row_count(const ObDSTableP
   int ret = OB_SUCCESS;
   macro_block_num_ = 0;
   micro_block_num_ = 0;
+  memtable_row_count_ = 0;
+  sstable_row_count_ = 0;
   ObSEArray<ObTabletID, 4> tablet_ids;
   ObSEArray<ObObjectID, 4> partition_ids;
   ObSEArray<EstimateBlockRes, 4> estimate_result;
@@ -1271,6 +1280,7 @@ int ObDynamicSamplingUtils::get_ds_table_param(ObOptimizerContext &ctx,
   } else if (ds_level == ObDynamicSamplingLevel::BASIC_DYNAMIC_SAMPLING) {
     if (OB_FAIL(get_ds_table_part_info(ctx, table_meta->get_ref_table_id(),
                                        table_meta->get_all_used_tablets(),
+                                       ds_table_param.schema_version_,
                                        ds_table_param.need_specify_partition_,
                                        ds_table_param.partition_infos_))) {
     } else if (check_is_failed_ds_table(table_meta->get_ref_table_id(),
@@ -1371,6 +1381,7 @@ int ObDynamicSamplingUtils::check_ds_can_be_applied_to_filter(const ObRawExpr *f
 int ObDynamicSamplingUtils::get_ds_table_part_info(ObOptimizerContext &ctx,
                                                    const uint64_t ref_table_id,
                                                    const common::ObIArray<ObTabletID> &used_tablets,
+                                                   int64_t &schema_version,
                                                    bool &need_specify_partition,
                                                    ObIArray<PartInfo> &partition_infos)
 {
@@ -1431,6 +1442,9 @@ int ObDynamicSamplingUtils::get_ds_table_part_info(ObOptimizerContext &ctx,
         ret = OB_ERR_UNEXPECTED;
       }
     }
+  }
+  if (OB_SUCC(ret)) {
+    schema_version = table_schema->get_schema_version();
   }
   return ret;
 }

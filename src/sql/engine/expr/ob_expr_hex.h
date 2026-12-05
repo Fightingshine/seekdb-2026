@@ -37,6 +37,8 @@ public:
                       ObExpr &rt_expr) const override;
 
   static int eval_hex(const ObExpr &expr, ObEvalCtx &ctx, ObDatum &expr_datum);
+  static int eval_hex_batch(const ObExpr &expr, ObEvalCtx &ctx, const ObBitVector &skip,
+                            const int64_t size);
   DECLARE_SET_LOCAL_SESSION_VARS;
 private:
   // helper func

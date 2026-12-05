@@ -57,7 +57,11 @@ int ObMPQuit::process()
     revert_session(session);
   }
   disconnect();
-  SERVER_LOG(INFO, "quit");
+  if (OB_SUCC(ret)) {
+    SERVER_LOG(DEBUG, "quit");
+  } else {
+    SERVER_LOG(INFO, "quit");
+  }
   return ret;
 }
 

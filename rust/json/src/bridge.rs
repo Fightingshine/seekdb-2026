@@ -164,6 +164,14 @@ pub mod ffi {
         binary: Vec<u8>,
     }
 
+    enum FlatScalarKind { Null, Boolean, Nonnegative, Negative, String }
+
+    struct FlatScalar {
+        kind: FlatScalarKind,
+        value: u64,
+        length: usize,
+    }
+
     struct BoolResult {
         status: Status,
         platform_error: i32,
@@ -460,6 +468,8 @@ pub mod ffi {
             wrap_multiple: bool,
         ) -> PathValueResult;
         fn new_query(input: &[u8], text: bool, max_depth: u32) -> Box<Query>;
+        fn flat_json_scalars(input: &[u8], require_array: bool, output: &mut [FlatScalar]) -> isize;
+        fn document_bytes(self: &Query) -> &[u8];
         fn status(self: &Query) -> Status;
         fn byte_offset(self: &Query) -> u64;
         fn add_path(self: &mut Query, path: &Path) -> Status;
@@ -565,6 +575,10 @@ fn selected_output(value: &Value, path: &Path, wrapper: u8, scalars: u8,
 }
 
 impl Query {
+    fn document_bytes(&self) -> &[u8] {
+        self.state.as_ref().map_or(&[], |query| query.document.as_bytes())
+    }
+
     fn status(&self) -> ffi::Status {
         match &self.state {
             Ok(_) => ffi::Status::Ok,
@@ -879,6 +893,54 @@ fn bool_result(result: Result<Option<bool>, (ffi::Status, u64, i32)>) -> ffi::Bo
             is_null: false,
         },
     }
+}
+
+// Fill caller-owned descriptors. String offsets borrow the original document.
+fn flat_json_scalars(input: &[u8], require_array: bool, output: &mut [ffi::FlatScalar]) -> isize {
+    use crate::{BinaryDocument, BinaryValue, JsonType, Number};
+    use ffi::FlatScalarKind as Kind;
+
+    fn write_scalar(input: &[u8], value: BinaryValue<'_>, out: &mut ffi::FlatScalar) -> Option<()> {
+        let (kind, data, length) = match value.json_type().ok()? {
+            JsonType::Null => (Kind::Null, 0, 0),
+            JsonType::Boolean => (Kind::Boolean, u64::from(value.boolean().ok()?), 0),
+            JsonType::Int | JsonType::Uint => match value.number().ok()? {
+                Number::I64(n) if n < 0 => (Kind::Negative, n as u64, 0),
+                Number::I64(n) => (Kind::Nonnegative, n as u64, 0),
+                Number::U64(n) => (Kind::Nonnegative, n, 0),
+                _ => return None,
+            },
+            JsonType::String => {
+                let text = value.string_bytes().ok()?;
+                (Kind::String, (text.as_ptr() as usize - input.as_ptr() as usize) as u64, text.len())
+            }
+            _ => return None,
+        };
+        *out = ffi::FlatScalar { kind, value: data, length };
+        Some(())
+    }
+
+    let mut decode = || {
+        let document = BinaryDocument::new(input).ok()?;
+        let root = document.root().ok()?;
+        if root.json_type().ok()? == JsonType::Array {
+            let entries = root.entries().ok()?;
+            let count = entries.len();
+            if count > output.len() { return None; }
+            for (entry, slot) in entries.zip(output.iter_mut()) {
+                write_scalar(input, entry.ok()?.1, slot)?;
+            }
+            Some(count as isize)
+        } else if !require_array {
+            write_scalar(input, root, output.first_mut()?)?;
+            Some(1)
+        } else {
+            None
+        }
+    };
+    // Unsupported and malformed inputs both use the full evaluator, which
+    // reports the appropriate SQL error for the latter.
+    decode().unwrap_or(-1)
 }
 
 fn new_query(input: &[u8], text: bool, max_depth: u32) -> Box<Query> {

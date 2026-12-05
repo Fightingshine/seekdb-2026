@@ -64,7 +64,7 @@ public:
                            common::ObArray<ObString> &headers) override;
     virtual int get_body(common::ObIAllocator &allocator,
                          common::ObString &model, 
-                         common::ObArray<ObString> &contents,
+                         common::ObIJsonBase &inputs,
                          common::ObIJsonBase *&config,
                          common::ObIJsonBase *&body) override;
     virtual int parse_output(common::ObIAllocator &allocator,
@@ -115,7 +115,7 @@ public:
                            common::ObArray<ObString> &headers) override;
     virtual int get_body(common::ObIAllocator &allocator,
                          common::ObString &model,
-                         common::ObArray<ObString> &contents,
+                         common::ObIJsonBase &inputs,
                          common::ObIJsonBase *&config,
                          common::ObIJsonBase *&body) override;
     virtual int parse_output(common::ObIAllocator &allocator,
@@ -164,7 +164,7 @@ public:
                            common::ObArray<ObString> &headers) override;
     virtual int get_body(common::ObIAllocator &allocator,
                          common::ObString &model, 
-                         common::ObArray<ObString> &contents,
+                         common::ObIJsonBase &inputs,
                          common::ObIJsonBase *&config,
                          common::ObIJsonBase *&body) override;
     virtual int parse_output(common::ObIAllocator &allocator,
@@ -369,7 +369,7 @@ public:
    // dense_embedding
    int call_dense_embedding(ObString &content, ObIJsonBase *&config, ObString &result);
    int call_dense_embedding_vector(ObArray<ObString> &contents, ObIJsonBase *&config, ObArray<ObString> &results);
-   int call_dense_embedding_vector_v2(ObArray<ObString> &contents, ObIJsonBase *&config, ObArray<ObString> &results);
+   int call_dense_embedding_vector_v2(ObIJsonBase &inputs, ObIJsonBase *&config, ObArray<ObString> &results);
    // rerank
    int call_rerank(ObString &query, ObIJsonBase *contents, ObIJsonBase *&results);
  private:

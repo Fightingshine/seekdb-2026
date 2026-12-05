@@ -625,7 +625,8 @@ public:
    * */
   virtual int allocate_granule_post(AllocGIContext &ctx) override;
 
-
+  using ObLogicalOperator::compute_property;
+  virtual int compute_property(Path *path) override;
   virtual int do_re_est_cost(EstimateCostInfo &param, double &card, double &op_cost, double &cost) override;
 
   virtual int get_op_exprs(ObIArray<ObRawExpr*> &all_exprs) override;
@@ -1027,6 +1028,7 @@ public:
   bool is_scan_resumable() { return is_scan_resumable_; }
   void set_scan_resumable(bool value) { is_scan_resumable_ = value; }
 private: // member functions
+  int cap_vector_topk_card(double &card);
   //called when index_back_ set
   int pick_out_query_range_exprs();
   int pick_out_dbms_calc_partition_id_exprs();

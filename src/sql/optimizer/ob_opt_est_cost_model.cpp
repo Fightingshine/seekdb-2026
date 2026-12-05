@@ -1284,30 +1284,29 @@ int ObOptEstCostModel::cost_row_store_index_scan(const ObCostTableScanInfo &est_
     index_scan_cost += spatial_cost;
     OPT_TRACE_COST_MODEL(KV(index_scan_cost), "+=", KV(spatial_cost));
   } else if (est_cost_info.index_meta_info_.is_fulltext_index_) {
-    // Full-text index phase one: For every token, we need to:
-    // 1. Scan inv_index twice with [token, token] as range to calculate an aggregate function;
-    // 2. Full table scan doc_id_rowkey_index, calculate an aggregate function;
-    // 3. Use the filtered doc_id to do a back-table lookup on doc_id_rowkey_index
-    double inv_index_range_scan_cost = 0;
-    double doc_id_full_scan_cost = 0;
-    double doc_id_index_back_cost = 0;
-    if (OB_FAIL(cost_range_scan(est_cost_info,
-                                true,
-                                row_count,
-                                inv_index_range_scan_cost))) {
-    } else if (OB_FAIL(cost_range_scan(est_cost_info,
-                                       true,
-                                       row_count,
-                                       doc_id_full_scan_cost))) {
-    } else if (OB_FAIL(cost_range_get(est_cost_info,
-                                      true,
-                                      row_count,
-                                      doc_id_index_back_cost))) {
+    // The inverted ranges deliver narrow posting lists. Token statistics
+    // are storage aggregates and the corpus size normally comes from table
+    // metadata. Neither phase projects or filters a full document per posting.
+    double posting_io = 0.0;
+    if (OB_ISNULL(est_cost_info.table_meta_info_)) {
+      ret = OB_ERR_UNEXPECTED;
+    } else if (OB_FAIL(range_scan_io_cost(est_cost_info, true, row_count, posting_io))) {
+    } else {
+      const double documents = std::min(row_count,
+          static_cast<double>(est_cost_info.table_meta_info_->table_row_count_));
+      const double score_cpu = row_count * (cost_params_.get_table_scan_cpu_tuple_cost(sys_stat_) +
+                                            cost_params_.get_per_aggr_func_cost(sys_stat_));
+      const double range_start = est_cost_info.total_range_cnt_ * cost_params_.get_range_cost(sys_stat_);
+      index_scan_cost = posting_io + score_cpu + range_start;
+      if (est_cost_info.index_meta_info_.is_index_back_) {
+        // Resolve at most one document key per distinct hit. The subsequent
+        // main-table access is charged separately in cost_row_store_index_back.
+        index_scan_cost += documents * cost_params_.get_fetch_row_rnd_cost(sys_stat_);
+      }
+      if (est_cost_info.table_meta_info_->table_row_count_ <= 0) {
+        index_scan_cost += posting_io;
+      }
     }
-    double aggregation_cost = (row_count + row_count) * cost_params_.get_per_aggr_func_cost(sys_stat_);
-    double fulltext_scan_cost = 2 * inv_index_range_scan_cost + doc_id_full_scan_cost + 
-                                aggregation_cost + doc_id_index_back_cost;
-    index_scan_cost = fulltext_scan_cost;
   }
   return ret;
 }
@@ -1324,10 +1323,24 @@ int ObOptEstCostModel::cost_row_store_index_back(const ObCostTableScanInfo &est_
   if (est_cost_info.table_filters_.empty() && limit_count >= 0.0) {
     index_back_row_count = std::min(index_back_row_count, limit_count);
   }
-  if (OB_FAIL(cost_range_get(est_cost_info,
+  if (est_cost_info.index_meta_info_.is_fulltext_index_ && est_cost_info.table_meta_info_ != nullptr) {
+    // The cache lookup iterator collects document keys into a multi-get and
+    // projects the resulting rows in batches. Keep the random page I/O cost.
+    index_back_row_count = std::min(index_back_row_count,
+        static_cast<double>(est_cost_info.table_meta_info_->table_row_count_));
+    double io = 0.0;
+    double cpu = 0.0;
+    if (OB_FAIL(range_get_io_cost(est_cost_info, false, index_back_row_count, io))) {
+    } else if (OB_FAIL(range_scan_cpu_cost(est_cost_info, false, index_back_row_count, false, cpu))) {
+    } else {
+      index_back_cost = io + cpu + index_back_row_count * cost_params_.get_fetch_row_rnd_cost(sys_stat_);
+    }
+  } else if (OB_FAIL(cost_range_get(est_cost_info,
                              false,
                              index_back_row_count,
                              index_back_cost))) {
+  }
+  if (OB_FAIL(ret)) {
   } else if (est_cost_info.index_meta_info_.is_global_index_ &&
              OB_FAIL(cost_global_index_back_with_rp(index_back_row_count,
                                                     est_cost_info,
@@ -1561,13 +1574,13 @@ int ObOptEstCostModel::range_scan_cpu_cost(const ObCostTableScanInfo &est_cost_i
     if (!is_index_back) {
       // Full table scan
       qual_cost += cost_quals(row_count, est_cost_info.postfix_filters_);
-      qual_cost += cost_quals(row_count, est_cost_info.table_filters_);
+      qual_cost += cost_quals(row_count, est_cost_info.table_filters_, true, true);
     } else if (is_scan_index) {
       // Index scan
       qual_cost += cost_quals(row_count, est_cost_info.postfix_filters_);
     } else {
       // Table scan
-      qual_cost += cost_quals(row_count, est_cost_info.table_filters_);
+      qual_cost += cost_quals(row_count, est_cost_info.table_filters_, true, true);
     }
     // CPU cost, including the cost of get_next_row calls and predicate cost
     double range_cost = 0;
@@ -1931,7 +1944,7 @@ int ObOptEstCostModel::cost_full_table_scan_project(double rows,
  *
  */
 // Predicate cost = number of rows * sum(cost of comparison for different predicate types)
-double ObOptEstCostModel::cost_quals(double rows, const ObIArray<ObRawExpr *> &quals, bool need_scale)
+double ObOptEstCostModel::cost_quals(double rows, const ObIArray<ObRawExpr *> &quals, bool need_scale, bool table_filter)
 {
   double factor = 1.0;
   double cost_per_row = 0.0;
@@ -1945,7 +1958,9 @@ double ObOptEstCostModel::cost_quals(double rows, const ObIArray<ObRawExpr *> &q
     } else if (OB_FAIL(cost_one_qual(qual, cost_per_qual))) {
        LOG_WARN_RET(ret, "failed to calc one qual cost, but we don't set error return code here, just skip it");
     } else {
-      cost_per_row += cost_per_qual * factor;
+      // Functional MATCH lookup precedes the SQL filter. Earlier predicates
+      // short-circuit expression evaluation but cannot suppress that lookup.
+      cost_per_row += cost_per_qual * (table_filter && qual->has_flag(CNT_MATCH_EXPR) ? 1.0 : factor);
       if (need_scale) {
         factor /= 10.0;
       }

@@ -1372,6 +1372,9 @@ int ObServer::start()
       FLOG_INFO("server metadata is ready");
     }
 
+    if (FAILEDx(mods_ai_service_->start())) {
+      LOG_ERROR("failed to start AI workers after metadata recovery", KR(ret));
+    }
     if (OB_SUCC(ret) && !stop_ && OB_FAIL(startup_result_.finish())) {
       LOG_ERROR("background log allocation failed during startup", KR(ret));
     }

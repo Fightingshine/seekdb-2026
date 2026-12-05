@@ -718,7 +718,7 @@ public:
                                    bool is_get,
                                    double &cost);
 
-  double cost_quals(double rows, const ObIArray<ObRawExpr *> &quals, bool need_scale = true);
+  double cost_quals(double rows, const ObIArray<ObRawExpr *> &quals, bool need_scale = true, bool table_filter = false);
   int cost_one_qual(const ObRawExpr *qual, double &cost);
   double cost_comparisions(double rows, const ObIArray<ObRawExpr *> &exprs, bool need_scale = true);
 

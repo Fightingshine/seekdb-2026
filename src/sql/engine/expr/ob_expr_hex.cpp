@@ -161,6 +161,17 @@ int ObExprHex::cg_expr(ObExprCGCtx &, const ObRawExpr &, ObExpr &rt_expr) const
 {
   int ret = OB_SUCCESS;
   rt_expr.eval_func_ = &ObExprHex::eval_hex;
+  rt_expr.eval_batch_func_ = &ObExprHex::eval_hex_batch;
+  return ret;
+}
+
+int ObExprHex::eval_hex_batch(const ObExpr &expr, ObEvalCtx &ctx, const ObBitVector &skip,
+                              const int64_t size)
+{
+  int ret = OB_SUCCESS;
+  if (OB_FAIL(expr.args_[0]->eval_batch(ctx, skip, size))) {
+  } else if (OB_FAIL(expr_default_eval_batch_func(expr, ctx, skip, size))) {
+  }
   return ret;
 }
 

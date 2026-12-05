@@ -42,9 +42,11 @@ OB_INLINE int cosine_calculate_normal(const float *a, const float *b, const int6
 {
   int ret = OB_SUCCESS;
   for (int64_t i = 0; OB_SUCC(ret) && i < len; ++i) {
-    ip += a[i] * b[i];
-    abs_dist_a += a[i] * a[i];
-    abs_dist_b += b[i] * b[i];
+    const double x = a[i];
+    const double y = b[i];
+    ip += x * y;
+    abs_dist_a += x * x;
+    abs_dist_b += y * y;
     if (OB_UNLIKELY(0 != ::isinf(ip) || 0 != ::isinf(abs_dist_a) || 0 != ::isinf(abs_dist_b))) {
       ret = OB_NUMERIC_OVERFLOW;
       LIB_LOG(WARN, "value is overflow", K(ret), K(ip), K(abs_dist_a), K(abs_dist_b));

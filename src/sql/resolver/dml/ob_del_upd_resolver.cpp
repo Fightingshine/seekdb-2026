@@ -525,9 +525,8 @@ int ObDelUpdResolver::resolve_additional_assignments(ObIArray<ObTableAssignment>
                                                                  assigns.at(i).assignments_,
                                                                  update_with_vector_index))) {
     } else {
-      // AI result invalidation is part of the user's original UPDATE.  Add the
-      // result column and its three hidden bookkeeping columns to the UPDATE
-      // ctdef so storage and every related index see one atomic row change.
+      // Project candidate AI columns and their bookkeeping fields so the executor
+      // can invalidate the affected derivations in the original row and its indexes.
       // AI-owned worker writes are excluded: they publish READY results and
       // must not recursively turn the row back into PENDING.
       ObSEArray<const ObAIColumnSchema *, 4> affected_ai_columns;
@@ -582,9 +581,8 @@ int ObDelUpdResolver::resolve_additional_assignments(ObIArray<ObTableAssignment>
           }
         }
       }
-      // AI invalidation implicitly assigns NULL to the result column.  Feed
-      // that assignment into the existing vector-index decision before VID
-      // columns are generated, exactly as an explicit vector update does.
+      // Invalidation can clear an indexed vector. Project its VID just as
+      // for an explicit update to that vector.
       for (int64_t j = 0; OB_SUCC(ret) && !update_with_vector_index
               && j < affected_ai_columns.count(); ++j) {
         ObIndexType ai_index_type = INDEX_TYPE_MAX;
@@ -601,14 +599,7 @@ int ObDelUpdResolver::resolve_additional_assignments(ObIArray<ObTableAssignment>
         ColumnItem *col_item = NULL;
         ObColumnSchemaV2 *column_schema = *iter;
         bool need_assigned = false;
-        const ObAIColumnSchema *affected_ai_schema = NULL;
-        enum ObAIImplicitColumnKind {
-          AI_IMPLICIT_COLUMN_NONE = 0,
-          AI_IMPLICIT_COLUMN_VALUE,
-          AI_IMPLICIT_COLUMN_STATE,
-          AI_IMPLICIT_COLUMN_REQUEST,
-          AI_IMPLICIT_COLUMN_RESULT_SPEC
-        } ai_column_kind = AI_IMPLICIT_COLUMN_NONE;
+        bool ai_assignment = false;
         uint64_t column_id = OB_INVALID_ID;
         if (NULL == column_schema) {
           ret = OB_ERR_UNEXPECTED;
@@ -622,24 +613,14 @@ int ObDelUpdResolver::resolve_additional_assignments(ObIArray<ObTableAssignment>
                                                  need_assigned))) {
           LOG_WARN("fail to check assignment exist", KPC(table_item), K(column_id));
         } else {
-          for (int64_t j = 0; OB_ISNULL(affected_ai_schema)
-                  && j < affected_ai_columns.count(); ++j) {
+          for (int64_t j = 0; !ai_assignment && j < affected_ai_columns.count(); ++j) {
             const ObAIColumnSchema *ai_schema = affected_ai_columns.at(j);
-            if (column_id == ai_schema->get_column_id()) {
-              affected_ai_schema = ai_schema;
-              ai_column_kind = AI_IMPLICIT_COLUMN_VALUE;
-            } else if (column_id == ai_schema->get_state_column_id()) {
-              affected_ai_schema = ai_schema;
-              ai_column_kind = AI_IMPLICIT_COLUMN_STATE;
-            } else if (column_id == ai_schema->get_request_column_id()) {
-              affected_ai_schema = ai_schema;
-              ai_column_kind = AI_IMPLICIT_COLUMN_REQUEST;
-            } else if (column_id == ai_schema->get_result_spec_column_id()) {
-              affected_ai_schema = ai_schema;
-              ai_column_kind = AI_IMPLICIT_COLUMN_RESULT_SPEC;
-            }
+            ai_assignment = column_id == ai_schema->get_column_id()
+                || column_id == ai_schema->get_state_column_id()
+                || column_id == ai_schema->get_request_column_id()
+                || column_id == ai_schema->get_result_spec_column_id();
           }
-          need_assigned = need_assigned || OB_NOT_NULL(affected_ai_schema);
+          need_assigned = need_assigned || ai_assignment;
         }
         if (OB_FAIL(ret)) {
           // do nothing
@@ -672,35 +653,9 @@ int ObDelUpdResolver::resolve_additional_assignments(ObIArray<ObTableAssignment>
                                            col_item->expr_->get_dependant_expr(),
                                            assignment.expr_))) {
               }
-            } else if (AI_IMPLICIT_COLUMN_VALUE == ai_column_kind
-                       || AI_IMPLICIT_COLUMN_REQUEST == ai_column_kind) {
-              if (OB_FAIL(ObRawExprUtils::build_null_expr(
-                      *params_.expr_factory_, assignment.expr_))) {
-                LOG_WARN("failed to build AI null assignment", K(ret),
-                         K(column_id), K(ai_column_kind));
-              }
-            } else if (AI_IMPLICIT_COLUMN_STATE == ai_column_kind) {
-              ObConstRawExpr *state_expr = NULL;
-              if (OB_FAIL(ObRawExprUtils::build_const_int_expr(
-                      *params_.expr_factory_, ObTinyIntType,
-                      static_cast<int64_t>(AI_COLUMN_VALUE_STATE_PENDING),
-                      state_expr))) {
-                LOG_WARN("failed to build AI state assignment", K(ret),
-                         K(column_id));
-              } else {
-                assignment.expr_ = state_expr;
-              }
-            } else if (AI_IMPLICIT_COLUMN_RESULT_SPEC == ai_column_kind) {
-              ObConstRawExpr *spec_expr = NULL;
-              if (OB_FAIL(ObRawExprUtils::build_const_uint_expr(
-                      *params_.expr_factory_, ObUInt64Type,
-                      affected_ai_schema->get_spec_version(), spec_expr))) {
-                LOG_WARN("failed to build AI spec assignment", K(ret),
-                         K(column_id));
-              } else {
-                assignment.expr_ = spec_expr;
-              }
-            } else if (trigger_exist) {
+            } else if (ai_assignment || trigger_exist) {
+              // Start from the old value. The executor changes only the AI
+              // columns whose final input or rowkey actually changed.
               assignment.expr_ = col_item->expr_;
             }
             if (OB_FAIL(ret)) {
@@ -710,7 +665,7 @@ int ObDelUpdResolver::resolve_additional_assignments(ObIArray<ObTableAssignment>
                                                                       *col_item->get_expr(),
                                                                       assignment.expr_,
                                                                       session_info_))) {
-            } else if (trigger_exist &&
+            } else if ((ai_assignment || trigger_exist) &&
                       OB_FAIL(ObRawExprUtils::build_wrapper_inner_expr(*params_.expr_factory_, *session_info_, assignment.expr_, assignment.expr_))) {
             } else {
               // 1. set geo sub type to cast mode to column covert expr when update

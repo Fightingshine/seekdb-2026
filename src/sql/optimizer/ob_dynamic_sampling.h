@@ -50,6 +50,7 @@ struct ObDSTableParam
     table_name_(),
     alias_name_(),
     is_virtual_table_(false),
+    schema_version_(0),
     ds_level_(ObDynamicSamplingLevel::NO_DYNAMIC_SAMPLING),
     sample_block_cnt_(0),
     max_ds_timeout_(0),
@@ -66,6 +67,7 @@ struct ObDSTableParam
   ObString table_name_;
   ObString alias_name_;
   bool is_virtual_table_;
+  int64_t schema_version_;
   int64_t ds_level_;
   int64_t sample_block_cnt_;
   int64_t max_ds_timeout_;
@@ -440,6 +442,7 @@ private:
   static int get_ds_table_part_info(ObOptimizerContext &ctx,
                                     const uint64_t ref_table_id,
                                     const common::ObIArray<ObTabletID> &used_tablets,
+                                    int64_t &schema_version,
                                     bool &need_specify_partition,
                                     ObIArray<PartInfo> &partition_infos);
 

@@ -94,7 +94,7 @@ public:
   virtual ~ObAIFuncIEmbed() {}
   virtual int get_body(common::ObIAllocator &allocator,
                        common::ObString &model,
-                       common::ObArray<ObString> &contents,
+                       common::ObIJsonBase &inputs,
                        common::ObIJsonBase *&config,
                        common::ObIJsonBase *&body) = 0;
 private:

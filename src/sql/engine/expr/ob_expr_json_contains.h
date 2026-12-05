@@ -36,6 +36,7 @@ public:
                               common::ObExprTypeCtx& type_ctx)
                               const override;
   static int eval_json_contains(const ObExpr &expr, ObEvalCtx &ctx, ObDatum &res);
+  static int eval_json_contains_batch(const ObExpr &expr, ObEvalCtx &ctx, const ObBitVector &skip, int64_t size);
   virtual int cg_expr(ObExprCGCtx &expr_cg_ctx, const ObRawExpr &raw_expr,
                     ObExpr &rt_expr) const override;
   virtual bool need_rt_ctx() const override { return true; }
