@@ -771,6 +771,8 @@ public:
                        OB_MALLOC_NORMAL_BLOCK_SIZE,
                        ObCtxIds::WORK_AREA),
       stat_(ProcessStatus::PARTIAL),
+      streaming_row_number_(nullptr),
+      rows_numbered_(0),
       input_rows_(),
       wf_list_(),
       next_row_(),
@@ -974,6 +976,9 @@ protected:
 
 private:
   int init_mem_context();
+  ObExpr *get_streaming_row_number() const;
+  int next_numbered_row();
+  int next_numbered_batch(int64_t max_row_cnt);
   void destroy_mem_context()
   {
     if (nullptr != mem_context_) {
@@ -992,6 +997,8 @@ private:
   common::ObArenaAllocator rescan_alloc_;
 
   ProcessStatus stat_;
+  ObExpr *streaming_row_number_;
+  uint64_t rows_numbered_;
 
   // only `cur_` is used for non-batch execution.
   Stores input_rows_;

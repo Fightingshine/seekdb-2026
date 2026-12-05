@@ -1350,12 +1350,31 @@ int ObWindowFunctionOp::init_mem_context()
   return ret;
 }
 
+ObExpr *ObWindowFunctionOp::get_streaming_row_number() const
+{
+  // The child already supplies the order. A single, unpartitioned ROW_NUMBER
+  // only needs a counter when no parallel window coordination is required.
+  if (MY_SPEC.wf_infos_.count() != 1 || MY_SPEC.is_push_down()
+      || MY_SPEC.single_part_parallel_ || MY_SPEC.range_dist_parallel_) {
+    return nullptr;
+  }
+  const WinFuncInfo &wf = MY_SPEC.wf_infos_.at(0);
+  if (wf.func_type_ != T_WIN_FUN_ROW_NUMBER || !wf.partition_exprs_.empty()
+      || !wf.param_exprs_.empty() || !wf.upper_.is_unbounded_ || !wf.lower_.is_unbounded_
+      || wf.expr_ == nullptr || (MY_SPEC.is_vectorized() && !wf.expr_->is_batch_result())) {
+    return nullptr;
+  }
+  return wf.expr_;
+}
+
 int ObWindowFunctionOp::inner_open()
 {
   int ret = OB_SUCCESS;
   if (OB_FAIL(ObOperator::inner_open())) {
   } else if (OB_ISNULL(ctx_.get_my_session())) {
     ret = OB_ERR_UNEXPECTED;
+  } else if (OB_NOT_NULL(streaming_row_number_ = get_streaming_row_number())) {
+    rows_numbered_ = 0;
   } else if (OB_FAIL(next_row_.init(local_allocator_, child_->get_spec().output_.count()))) {
   } else if (OB_FAIL(init())) {
   } else if (MY_SPEC.enable_hash_base_distinct_
@@ -1368,6 +1387,10 @@ int ObWindowFunctionOp::inner_open()
 
 int ObWindowFunctionOp::inner_rescan()
 {
+  if (streaming_row_number_ != nullptr) {
+    rows_numbered_ = 0;
+    return ObOperator::inner_rescan();
+  }
   int ret = OB_SUCCESS;
   if (OB_FAIL(ObOperator::inner_rescan())) {
   } else if (OB_ISNULL(ctx_.get_my_session())) {
@@ -1799,8 +1822,33 @@ int ObWindowFunctionOp::set_compute_result_for_invalid_frame(WinFuncCell &wf_cel
   return ret;
 }
 
+int ObWindowFunctionOp::next_numbered_row()
+{
+  int ret = OB_SUCCESS;
+  clear_evaluated_flag();
+  if (OB_FAIL(child_->get_next_row())) {
+  } else {
+    // Some sort expressions may not be projected by the child. Preserve
+    // their evaluation (including errors) even though no rows are buffered.
+    ObDatum *datum = nullptr;
+    FOREACH_CNT_X(e, MY_SPEC.all_expr_, OB_SUCC(ret)) {
+      if (OB_SUCC((*e)->eval(eval_ctx_, datum))) {
+        (*e)->set_evaluated_projected(eval_ctx_);
+      }
+    }
+    if (OB_SUCC(ret)) {
+      streaming_row_number_->locate_datum_for_write(eval_ctx_).set_uint(++rows_numbered_);
+      streaming_row_number_->set_evaluated_projected(eval_ctx_);
+    }
+  }
+  return ret;
+}
+
 int ObWindowFunctionOp::inner_get_next_row()
 {
+  if (streaming_row_number_ != nullptr) {
+    return next_numbered_row();
+  }
   int ret = OB_SUCCESS;
   bool got_row = false;
   do {
@@ -3523,8 +3571,38 @@ int ObWindowFunctionOp::output_batch_rows(const int64_t output_row_cnt)
   return ret;
 }
 
+int ObWindowFunctionOp::next_numbered_batch(int64_t max_row_cnt)
+{
+  int ret = OB_SUCCESS;
+  const ObBatchRows *rows = nullptr;
+  clear_evaluated_flag();
+  if (OB_FAIL(child_->get_next_batch(max_row_cnt, rows))) {
+  } else if (OB_FAIL(brs_.copy(rows))) {
+  } else if (brs_.size_ > 0) {
+    FOREACH_CNT_X(e, MY_SPEC.all_expr_, OB_SUCC(ret)) {
+      if (OB_SUCC((*e)->eval_batch(eval_ctx_, *brs_.skip_, brs_.size_))) {
+        (*e)->set_evaluated_projected(eval_ctx_);
+      }
+    }
+    if (OB_SUCC(ret)) {
+      ObDatum *numbers = streaming_row_number_->locate_datums_for_update(eval_ctx_, brs_.size_);
+      for (int64_t i = 0; i < brs_.size_; ++i) {
+        if (!brs_.skip_->at(i)) {
+          numbers[i].set_uint(++rows_numbered_);
+        }
+      }
+      streaming_row_number_->get_eval_info(eval_ctx_).cnt_ = brs_.size_;
+      streaming_row_number_->set_evaluated_projected(eval_ctx_);
+    }
+  }
+  return ret;
+}
+
 int ObWindowFunctionOp::inner_get_next_batch(const int64_t max_row_cnt)
 {
+  if (streaming_row_number_ != nullptr) {
+    return next_numbered_batch(max_row_cnt);
+  }
   int ret = OB_SUCCESS;
   do {
     switch (stat_) {
