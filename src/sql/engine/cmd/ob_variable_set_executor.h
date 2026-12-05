@@ -57,7 +57,7 @@ public:
                                    common::ObObj &value_obj);
   static int check_and_convert_sys_var(ObExecContext &ctx,
                                        const sql::ObSetVar &set_var,
-                                       sql::ObBasicSysVar &sys_var,
+                                       const sql::ObBasicSysVar &sys_var,
                                        const common::ObObj &in_val,
                                        common::ObObj &out_val,
                                        bool is_set_stmt);

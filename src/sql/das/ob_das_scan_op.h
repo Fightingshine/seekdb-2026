@@ -133,7 +133,8 @@ public:
     struct {
       uint64_t is_index_merge_               : 1; // whether used for index merge
       uint64_t shared_filter_slot_           : 32; // execution context index + 1
-      uint64_t reserved_                     : 31;
+      uint64_t shared_filter_consumer_only_  : 1;
+      uint64_t reserved_                     : 30;
     };
   };
   ObFixedArray<share::DomainIdxs, common::ObIAllocator> domain_id_idxs_;

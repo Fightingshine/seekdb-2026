@@ -761,7 +761,10 @@ public:
   inline void set_snapshot_query_expr(ObRawExpr *expr) { fq_expr_ = expr; }
   int get_physical_access_shape(TableAccessShape &access_shape);
   virtual int generate_access_exprs();
+  static constexpr int64_t MAX_ESTIMATED_SHARED_ROWS = 1024;
   int prepare_shared_filter_projection();
+  bool is_shared_filter_consumer_only() const
+  { return !has_func_lookup() && get_output_row_count() > MAX_ESTIMATED_SHARED_ROWS; }
   bool has_shared_filter_projection() const { return shared_filter_projection_; }
   int copy_filter_before_index_back();
   int copy_filter_for_index_merge();

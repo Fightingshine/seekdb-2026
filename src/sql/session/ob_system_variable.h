@@ -210,10 +210,10 @@ public:
   virtual int check_and_convert(sql::ObExecContext &ctx,
                                 const ObSetVar &set_var,
                                 const common::ObObj &in_val,
-                                common::ObObj &out_val);
-  virtual int check_update_type(const ObSetVar &set_var, const common::ObObj &val);
-  virtual int session_update(sql::ObExecContext &ctx, const ObSetVar &set_var, const common::ObObj &val);
-  virtual int update(sql::ObExecContext &ctx, const ObSetVar &set_var, const common::ObObj &val);
+                                common::ObObj &out_val) const;
+  virtual int check_update_type(const ObSetVar &set_var, const common::ObObj &val) const;
+  virtual int session_update(sql::ObExecContext &ctx, const ObSetVar &set_var, const common::ObObj &val) const;
+  virtual int update(sql::ObExecContext &ctx, const ObSetVar &set_var, const common::ObObj &val) const;
 
   virtual common::ObObjType inner_get_meta_type() const; // select @@XXX when the type in meta data
   virtual int inner_to_select_obj(common::ObIAllocator &allocator,
@@ -285,7 +285,7 @@ private:
   virtual int do_check_and_convert(sql::ObExecContext &ctx,
                                    const ObSetVar &set_var,
                                    const common::ObObj &in_val,
-                                   common::ObObj &out_val);
+                                   common::ObObj &out_val) const;
   OnCheckAndConvertFunc on_check_and_convert_;
   OnUpdateFunc on_update_;
   ToObjFunc to_select_obj_;
@@ -318,7 +318,7 @@ public:
   virtual ~ObTypeLibSysVar() {}
 
   virtual void reset();
-  virtual int check_update_type(const ObSetVar &set_var, const common::ObObj &val);
+  virtual int check_update_type(const ObSetVar &set_var, const common::ObObj &val) const;
   virtual int inner_to_show_str(common::ObIAllocator &allocator,
                                 const sql::ObBasicSessionInfo &session,
                                 common::ObString &show_str) const;
@@ -329,7 +329,7 @@ private:
   virtual int do_check_and_convert(sql::ObExecContext &ctx,
                                    const ObSetVar &set_var,
                                    const common::ObObj &in_val,
-                                   common::ObObj &out_val);
+                                   common::ObObj &out_val) const;
 private:
   DISALLOW_COPY_AND_ASSIGN(ObTypeLibSysVar);
 };
@@ -404,7 +404,7 @@ public:
   {
   }
   virtual ~ObSetSysVar() {}
-  int find_set(const common::ObString &value);
+  int find_set(const common::ObString &value) const;
 private:
   DISALLOW_COPY_AND_ASSIGN(ObSetSysVar);
 };
@@ -433,7 +433,7 @@ private:
   virtual int do_check_and_convert(sql::ObExecContext &ctx,
                                    const ObSetVar &set_var,
                                    const common::ObObj &in_val,
-                                   common::ObObj &out_val);
+                                   common::ObObj &out_val) const;
 private:
   DISALLOW_COPY_AND_ASSIGN(ObSqlModeVar);
 };
@@ -477,12 +477,12 @@ public:
   {
   }
   virtual ~ObCharsetSysVar() {}
-  virtual int check_update_type(const ObSetVar &set_var, const common::ObObj &val);
+  virtual int check_update_type(const ObSetVar &set_var, const common::ObObj &val) const;
 private:
   virtual int do_check_and_convert(sql::ObExecContext &ctx,
                                    const ObSetVar &set_var,
                                    const common::ObObj &in_val,
-                                   common::ObObj &out_val);
+                                   common::ObObj &out_val) const;
 private:
   DISALLOW_COPY_AND_ASSIGN(ObCharsetSysVar);
 };
@@ -504,12 +504,12 @@ public:
   {
   }
   virtual ~ObTinyintSysVar() {}
-  virtual int check_update_type(const ObSetVar &set_var, const common::ObObj &val);
+  virtual int check_update_type(const ObSetVar &set_var, const common::ObObj &val) const;
 private:
   virtual int do_check_and_convert(sql::ObExecContext &ctx,
                                    const ObSetVar &set_var,
                                    const common::ObObj &in_val,
-                                   common::ObObj &out_val);
+                                   common::ObObj &out_val) const;
 private:
   DISALLOW_COPY_AND_ASSIGN(ObTinyintSysVar);
 };
@@ -530,17 +530,17 @@ public:
   {
   }
   virtual ~ObIntSysVar() {}
-  virtual int check_update_type(const ObSetVar &set_var, const common::ObObj &val);
+  virtual int check_update_type(const ObSetVar &set_var, const common::ObObj &val) const;
 
 private:
   virtual int do_check_and_convert(sql::ObExecContext &ctx,
                                    const ObSetVar &set_var,
                                    const common::ObObj &in_val,
-                                   common::ObObj &out_val);
+                                   common::ObObj &out_val) const;
   virtual int do_convert(sql::ObExecContext &ctx,
                          const common::ObObj &in_val,
                          common::ObObj &out_val,
-                         bool &is_converted);
+                         bool &is_converted) const;
 private:
   DISALLOW_COPY_AND_ASSIGN(ObIntSysVar);
 };
@@ -565,7 +565,7 @@ private:
   virtual int do_check_and_convert(sql::ObExecContext &ctx,
                                    const ObSetVar &set_var,
                                    const common::ObObj &in_val,
-                                   common::ObObj &out_val);
+                                   common::ObObj &out_val) const;
 private:
   DISALLOW_COPY_AND_ASSIGN(ObStrictRangeIntSysVar);
 };
@@ -586,16 +586,16 @@ public:
   {
   }
   virtual ~ObNumericSysVar() {}
-  virtual int check_update_type(const ObSetVar &set_var, const common::ObObj &val);
+  virtual int check_update_type(const ObSetVar &set_var, const common::ObObj &val) const;
 private:
   virtual int do_check_and_convert(sql::ObExecContext &ctx,
                                    const ObSetVar &set_var,
                                    const common::ObObj &in_val,
-                                   common::ObObj &out_val);
+                                   common::ObObj &out_val) const;
   virtual int do_convert(sql::ObExecContext &ctx,
                          const common::ObObj &in_val,
                          common::ObObj &out_val,
-                         bool &is_converted);
+                         bool &is_converted) const;
 private:
   DISALLOW_COPY_AND_ASSIGN(ObNumericSysVar);
 };
@@ -616,12 +616,12 @@ public:
   {
   }
   virtual ~ObVarcharSysVar() {}
-  virtual int check_update_type(const ObSetVar &set_var, const common::ObObj &val);
+  virtual int check_update_type(const ObSetVar &set_var, const common::ObObj &val) const;
 private:
   virtual int do_check_and_convert(sql::ObExecContext &ctx,
                                    const ObSetVar &set_var,
                                    const common::ObObj &in_val,
-                                   common::ObObj &out_val);
+                                   common::ObObj &out_val) const;
 private:
   DISALLOW_COPY_AND_ASSIGN(ObVarcharSysVar);
 };
@@ -642,13 +642,13 @@ public:
   {
   }
   virtual ~ObTimeZoneSysVar() {}
-  virtual int check_update_type(const ObSetVar &set_var, const common::ObObj &val);
+  virtual int check_update_type(const ObSetVar &set_var, const common::ObObj &val) const;
 private:
   virtual int do_check_and_convert(sql::ObExecContext &ctx,
                                    const ObSetVar &set_var,
                                    const common::ObObj &in_val,
-                                   common::ObObj &out_val);
-  int find_pos_time_zone(sql::ObExecContext &ctx, const common::ObString &str_val);
+                                   common::ObObj &out_val) const;
+  int find_pos_time_zone(sql::ObExecContext &ctx, const common::ObString &str_val) const;
 private:
   DISALLOW_COPY_AND_ASSIGN(ObTimeZoneSysVar);
 };
@@ -675,7 +675,7 @@ public:
   }
   virtual ~ObSessionSpecialIntSysVar() {}
 
-  virtual int session_update(sql::ObExecContext &ctx, const ObSetVar &set_var, const common::ObObj &val)
+  virtual int session_update(sql::ObExecContext &ctx, const ObSetVar &set_var, const common::ObObj &val) const
   {
     int ret = common::OB_SUCCESS;
     if (OB_ISNULL(session_special_update_)) {
@@ -715,7 +715,7 @@ public:
   }
   virtual ~ObSessionSpecialVarcharSysVar() {}
 
-  virtual int session_update(sql::ObExecContext &ctx, const ObSetVar &set_var, const common::ObObj &val)
+  virtual int session_update(sql::ObExecContext &ctx, const ObSetVar &set_var, const common::ObObj &val) const
   {
     int ret = common::OB_SUCCESS;
     if (OB_ISNULL(session_special_update_)) {
@@ -755,7 +755,7 @@ public:
   }
   virtual ~ObSessionSpecialBoolSysVar() {}
 
-  virtual int session_update(sql::ObExecContext &ctx, const ObSetVar &set_var, const common::ObObj &val)
+  virtual int session_update(sql::ObExecContext &ctx, const ObSetVar &set_var, const common::ObObj &val) const
   {
     int ret = common::OB_SUCCESS;
     if (OB_ISNULL(session_special_update_)) {

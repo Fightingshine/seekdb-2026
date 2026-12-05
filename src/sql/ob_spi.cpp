@@ -276,7 +276,7 @@ int ObSPIResultSet::is_set_global_var(ObSQLSessionInfo &session,
             ret = OB_ERR_UNEXPECTED;
           } else {
             name.assign_ptr(name_node->str_value_, static_cast<int32_t>(name_node->str_len_));
-            ObBasicSysVar *sys_var = NULL;
+            const ObBasicSysVar *sys_var = NULL;
             if (OB_FAIL(session.get_sys_variable_by_name(name, sys_var))) {
               if (OB_ERR_SYS_VARIABLE_UNKNOWN == ret) {
               } else {

@@ -88,9 +88,11 @@ protected:
 
 private:
   int bind_shared_rows();
+  int cache_shared_batch(int scan_ret, int64_t count);
   int read_shared_rows(int64_t &count, int64_t capacity);
   const ObDASScanCtDef *scan_ctdef_ = nullptr;
   SharedFilterRows *shared_rows_ = nullptr;
+  SharedFilterRows *shared_writer_ = nullptr;
   int64_t shared_pos_ = 0;
   int64_t shared_not_null_ = -1;
   uint8_t shared_map_[32];

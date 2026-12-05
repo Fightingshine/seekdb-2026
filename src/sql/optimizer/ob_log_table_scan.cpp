@@ -598,6 +598,17 @@ int ObLogTableScan::prepare_shared_filter_projection()
       || root == nullptr || !root->is_select_stmt()) {
     return ret;
   }
+  // Size the shared input before each branch's ANN/TOP-N limit. A nearly
+  // unfiltered range is cheaper to stream with just the branch's own columns.
+  const double range_rows = get_logical_query_range_row_count();
+  double input_rows = get_output_row_count();
+  if (has_func_lookup() && get_est_cost_info() != nullptr) {
+    input_rows = std::min(input_rows, range_rows * get_est_cost_info()->match_lookup_sel_);
+  }
+  if (range_rows <= 0 || get_vector_index_info().is_vec_adaptive_iter_scan()
+      || (has_func_lookup() && input_rows > MAX_ESTIMATED_SHARED_ROWS) || (range_rows > 256 && input_rows > range_rows * 0.75)) {
+    return ret;
+  }
   ObSEArray<ObSelectStmt *, 16> blocks;
   ObSEArray<uint64_t, 4> vector_ids;
   int64_t scans = 0;
@@ -624,6 +635,12 @@ int ObLogTableScan::prepare_shared_filter_projection()
     }
   }
   if (OB_SUCC(ret) && scans > 1 && !vector_ids.empty() && vector_ids.count() <= 8 && blocks.count() <= 128) {
+    if (is_shared_filter_consumer_only()) {
+      // A sibling's sampled MATCH estimate can be much more selective. This
+      // scan may replay an actual small result, with its ordinary projection.
+      shared_filter_projection_ = true;
+      return ret;
+    }
     const ObTableSchema *schema = nullptr;
     if (OB_FAIL(opt.get_sql_schema_guard()->get_table_schema(ref_table_id_, schema))) {
     } else if (OB_ISNULL(schema)) {

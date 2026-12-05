@@ -23,6 +23,7 @@
 #include "share/config/ob_config_helper.h"
 #include "data_plane/transaction/ob_i_transaction_service.h"
 #include "lib/utility/ob_smart_call.h"
+#include "lib/lock/ob_qsync_lock.h"
 #include "sql/monitor/show_trace/ob_show_trace.h"
 #include "share/rc/ob_server_runtime.h"
 #include "sql/plan_cache/ob_prepare_stmt_struct.h"
@@ -47,8 +48,6 @@ namespace oceanbase
 namespace sql
 {
 
-namespace
-{
 // A login pins one immutable generation of this runtime's system-variable schema.
 // Older generations survive SET GLOBAL until their last connection drops its pin.
 struct LoginDefaults
@@ -100,82 +99,75 @@ struct LoginDefaults
     return ret;
   }
   int64_t version_ = OB_INVALID_VERSION;
-  int64_t pins_ = 0;
-  LoginDefaults *next_ = nullptr;
+  int64_t pins_ = 1; // The published generation holds one reference.
+  ObBasicSessionInfo::SysVarsCacheData fields_;
+  uint64_t field_flags_ = 0;
+  ObSEArray<int64_t, 32> plan_indexes_;
+  ObBasicSessionInfo::SysVarIncInfo deltas_;
+  ObString plan_key_;
   ObSysVarFactory factory_;
   ObStringBuf values_{ObModIds::OB_SQL_SESSION};
   ObBasicSysVar *vars_[COUNT]{};
   Range ranges_[COUNT];
 };
 
+namespace
+{
 class LoginDefaultCache
 {
 public:
-  // An unpinned lookup requires the caller to hold its session's generation pin.
-  LoginDefaults *lookup(int64_t version, bool pin)
+  LoginDefaults *acquire(int64_t version)
   {
-    ObSpinLockGuard guard(lock_);
-    auto *entry = head_;
-    while (entry != nullptr && entry->version_ != version) { entry = entry->next_; }
-    if (entry != nullptr && pin) { ++entry->pins_; }
+    // Readers only publish a thread-local quiescent reference while taking
+    // the session pin. Schema publication waits for those short reads.
+    ObQSyncLockReadGuard guard(lock_);
+    LoginDefaults *entry = current_;
+    if (entry != nullptr && entry->version_ == version) {
+      ATOMIC_INC(&entry->pins_);
+    } else {
+      entry = nullptr;
+    }
     return entry;
   }
+
   void publish(LoginDefaults *entry)
   {
-    LoginDefaults *discard = entry;
     {
-      ObSpinLockGuard guard(lock_);
-      if (head_ == nullptr || head_->version_ < entry->version_) {
-        discard = nullptr;
-        if (head_ != nullptr && head_->pins_ == 0) {
-          discard = head_;
-          head_ = head_->next_;
-        }
-        entry->next_ = head_;
-        head_ = entry;
+      ObQSyncLockWriteGuard guard(lock_);
+      if (current_ == nullptr || current_->version_ < entry->version_) {
+        std::swap(entry, current_);
       }
     }
-    if (discard != nullptr) { ob_delete(discard); }
+    release(entry);
   }
-  void release(int64_t &version)
+
+  static void release(LoginDefaults *&entry)
   {
-    if (version < OB_INVALID_VERSION) {
-      LoginDefaults *discard = nullptr;
-      {
-        ObSpinLockGuard guard(lock_);
-        LoginDefaults **link = &head_;
-        while (*link != nullptr && (*link)->version_ != -version) { link = &(*link)->next_; }
-        if (*link != nullptr && --(*link)->pins_ == 0 && link != &head_) {
-          discard = *link;
-          *link = discard->next_;
-        }
+    if (entry != nullptr) {
+      if (ATOMIC_SAF(&entry->pins_, 1) == 0) {
+        ob_delete(entry);
       }
-      version = OB_INVALID_VERSION;
-      if (discard != nullptr) { ob_delete(discard); }
+      entry = nullptr;
     }
   }
-  int make_writable(int64_t version, int64_t i, ObSysVarFactory &factory, ObBasicSysVar *&slot)
+
+  static int make_writable(const LoginDefaults *entry, int64_t i, ObSysVarFactory &factory, ObBasicSysVar *&slot)
   {
     int ret = OB_SUCCESS;
-    if (version < OB_INVALID_VERSION) {
-      LoginDefaults *entry = lookup(-version, false);
-      if (OB_ISNULL(entry)) {
-        ret = OB_ERR_UNEXPECTED;
-      } else if (slot == entry->vars_[i]) {
-        ObBasicSysVar *local = nullptr;
-        const LoginDefaults::Range &range = entry->ranges_[i];
-        if (OB_FAIL(factory.create_sys_var(slot->get_type(), local, i))) {
-        } else if (OB_FAIL(local->init(slot->get_value(), range.min_, range.max_, slot->get_data_type(), range.flags_))) {
-        } else {
-          slot = local;
-        }
+    if (entry != nullptr && slot == entry->vars_[i]) {
+      ObBasicSysVar *local = nullptr;
+      const LoginDefaults::Range &range = entry->ranges_[i];
+      if (OB_FAIL(factory.create_sys_var(slot->get_type(), local, i))) {
+      } else if (OB_FAIL(local->init(slot->get_value(), range.min_, range.max_, slot->get_data_type(), range.flags_))) {
+      } else {
+        slot = local;
       }
     }
     return ret;
   }
 private:
-  ObSpinLock lock_;
-  LoginDefaults *head_ = nullptr;
+  ObQSyncLock lock_;
+  LoginDefaults *current_ = nullptr;
 };
 
 LoginDefaultCache login_defaults;
@@ -376,7 +368,7 @@ int ObBasicSessionInfo::init(uint32_t sessid,
 
 void ObBasicSessionInfo::destroy()
 {
-  login_defaults.release(sys_var_base_version_);
+  login_defaults.release(login_defaults_);
   if (magic_num_ != 0x13572468) {
     LOG_ERROR_RET(OB_ERROR, "ObBasicSessionInfo may be double free!!!", K(magic_num_));
   }
@@ -434,7 +426,7 @@ void ObBasicSessionInfo::reset_user_var()
 
 int ObBasicSessionInfo::reset_sys_vars()
 {
-  login_defaults.release(sys_var_base_version_);
+  login_defaults.release(login_defaults_);
   int ret = OB_SUCCESS;
   ObSchemaGetterGuard schema_guard;
   const bool print_info_log = true;
@@ -467,9 +459,9 @@ void ObBasicSessionInfo::reset(bool skip_sys_var)
 {
   // Pooled deserialization expects built-in base values. A login generation
   // may contain different global defaults and must be detached on reset.
-  if (sys_var_base_version_ < OB_INVALID_VERSION) {
+  if (login_defaults_ != nullptr) {
     skip_sys_var = false;
-    login_defaults.release(sys_var_base_version_);
+    login_defaults.release(login_defaults_);
   }
   set_valid(false);
 
@@ -949,15 +941,9 @@ int ObBasicSessionInfo::get_global_sys_variable(ObIAllocator &calc_buf,
 }
 
 
-ObBasicSysVar *ObBasicSessionInfo::get_sys_var(const int64_t idx)
+const ObBasicSysVar *ObBasicSessionInfo::get_sys_var(const int64_t idx) const
 {
-  ObBasicSysVar *var = NULL;
-  if (idx >= 0 && idx < share::ObSysVarMeta::ALL_SYS_VARS_COUNT) {
-    if (OB_SUCCESS == login_defaults.make_writable(sys_var_base_version_, idx, sys_var_fac_, sys_vars_[idx])) {
-      var = sys_vars_[idx];
-    }
-  }
-  return var;
+  return idx >= 0 && idx < ObSysVarMeta::ALL_SYS_VARS_COUNT ? sys_vars_[idx] : nullptr;
 }
 
 int ObBasicSessionInfo::init_system_variables(const bool print_info_log, const bool use_server_defaults,
@@ -1212,7 +1198,7 @@ int ObBasicSessionInfo::create_sys_var(ObSysVarClassType sys_var_id,
   OV (0 <= store_idx && store_idx < share::ObSysVarMeta::ALL_SYS_VARS_COUNT,
       OB_ERR_UNEXPECTED, sys_var_id, store_idx);
   if (OB_SUCC(ret) && OB_NOT_NULL(sys_vars_[store_idx])) {
-    OZ (login_defaults.make_writable(sys_var_base_version_, store_idx, sys_var_fac_, sys_vars_[store_idx]));
+    OZ (login_defaults.make_writable(login_defaults_, store_idx, sys_var_fac_, sys_vars_[store_idx]));
     OV (sys_vars_[store_idx]->get_type() == sys_var_id,
         OB_ERR_UNEXPECTED, sys_var_id, store_idx, sys_vars_[store_idx]->get_type());
     OX (sys_var = sys_vars_[store_idx]);
@@ -1588,7 +1574,6 @@ int ObBasicSessionInfo::gen_sys_var_in_pc_str()
       ret = OB_ALLOCATE_MEMORY_FAILED;
     } else {
       set_sys_vars_encode_max_size(MAX_SYS_VARS_STR_SIZE);
-      is_first_gen_ = false;
     }
   } else {
     buf = sys_var_in_pc_str_.ptr();
@@ -1624,6 +1609,9 @@ int ObBasicSessionInfo::gen_sys_var_in_pc_str()
   } else {
     (void)sys_var_in_pc_str_.assign(buf, int32_t(pos));
   }
+  // A failed first regeneration must never leave the borrowed template key
+  // marked as a writable private buffer on retry.
+  OX (is_first_gen_ = false);
   OX (eval_sys_var_config_hash_val());
 
   return ret;
@@ -1724,7 +1712,7 @@ int ObBasicSessionInfo::update_sys_variable(const ObString &var, const ObString 
 int ObBasicSessionInfo::update_sys_variable(const ObSysVarClassType sys_var_id, const ObObj &val)
 {
   int ret = OB_SUCCESS;
-  ObObj obj;
+  bool identical = false;
   ObBasicSysVar *sys_var = NULL;
   int64_t sys_var_idx = 0;
   // First track the modification of the variable, so that if the variable modification fails, it will not cause inconsistency between the client and the server
@@ -1733,9 +1721,21 @@ int ObBasicSessionInfo::update_sys_variable(const ObSysVarClassType sys_var_id, 
   } else if (OB_FAIL(inner_get_sys_var(sys_var_id, sys_var_idx, sys_var))) {
   } else if (OB_ISNULL(sys_var)) {
     ret = OB_ERR_UNEXPECTED;
-  } else if (OB_FAIL(login_defaults.make_writable(sys_var_base_version_, sys_var_idx, sys_var_fac_, sys_vars_[sys_var_idx]))) {
-  } else if (OB_FALSE_IT(sys_var = sys_vars_[sys_var_idx])) {
-  } else if (is_track_session_info()) {
+  } else {
+    const ObObj &previous = sys_var->get_value();
+    // Compare the stored representation. Time zone may need normalization,
+    // and collation equality is insufficient for case-sensitive string bytes.
+    identical = previous.get_meta() == val.get_meta() &&
+        ((val.is_int() && val.get_int() == previous.get_int()) ||
+         (val.is_uint64() && val.get_uint64() == previous.get_uint64()) ||
+         (val.is_varchar() && !sys_var->is_inc_value_empty() && sys_var_id != SYS_VAR_TIME_ZONE &&
+          val.get_varchar() == previous.get_varchar()));
+    if (!identical) {
+      OZ (login_defaults.make_writable(login_defaults_, sys_var_idx, sys_var_fac_, sys_vars_[sys_var_idx]));
+      OX (sys_var = sys_vars_[sys_var_idx]);
+    }
+  }
+  if (OB_SUCC(ret) && is_track_session_info()) {
     if (OB_FAIL(track_sys_var(sys_var_id, sys_var->get_value()))) {
     } else {
       LOG_DEBUG("succ to track system variable",
@@ -1748,11 +1748,8 @@ int ObBasicSessionInfo::update_sys_variable(const ObSysVarClassType sys_var_id, 
                                         true /*is_update_sys_var*/))) {
     } else if (OB_FAIL(sys_var_inc_info_.add_sys_var_id(sys_var_id))) {
     } else {
-      const ObObj &previous = sys_var->get_value();
-      // Validation, tracking and update callbacks have already run. Preserve the
-      // existing normalized string buffer for an identical explicit assignment.
-      if (!sys_var->is_inc_value_empty() && val.is_varchar() && previous.get_meta() == val.get_meta()
-          && previous.get_varchar() == val.get_varchar()) {
+      if (identical) {
+        // The explicit assignment is still tracked and its session hook ran.
       } else if (OB_UNLIKELY(SYS_VAR_TIME_ZONE == sys_var_id && !tz_info_wrap_.is_position_class())) {
         const int64_t buf_len = 16;
         char tmp_buf[buf_len] = {0};
@@ -1782,9 +1779,7 @@ int ObBasicSessionInfo::update_sys_variable(const ObSysVarClassType sys_var_id, 
     }
   }
   // Process PLAN_CACHE related variables
-  if (OB_SUCC(ret)
-			&& !is_deserialized_
-      && sys_var->is_influence_plan()) {
+  if (OB_SUCC(ret) && !identical && !is_deserialized_ && sys_var->is_influence_plan()) {
     // mark sys var str dirty
     mark_sys_var_str_dirty();
   }
@@ -1894,8 +1889,7 @@ int ObBasicSessionInfo::defragment_sys_variable_from(ObArray<std::pair<int64_t, 
     OZ (share::ObSysVarMeta::calc_sys_var_store_idx(sys_var_id, store_idx));
     OV (0 <= store_idx && store_idx < share::ObSysVarMeta::ALL_SYS_VARS_COUNT);
     OV (OB_NOT_NULL(sys_vars_[store_idx]));
-    OZ (login_defaults.make_writable(sys_var_base_version_, store_idx, sys_var_fac_, sys_vars_[store_idx]));
-    if (OB_SUCC(ret)) {
+    if (OB_SUCC(ret) && (login_defaults_ == nullptr || sys_vars_[store_idx] != login_defaults_->vars_[store_idx])) {
       const ObObj &src_val = sys_vars_[store_idx]->get_value();
       if (ob_is_string_type(src_val.get_type()) || ob_is_number_tc(src_val.get_type())) {
         ObObj dest_val;
@@ -1923,6 +1917,22 @@ void ObBasicSessionInfo::defragment_sys_variable_to(ObArray<std::pair<int64_t, O
 }
 
 
+int ObBasicSessionInfo::get_sys_variable_by_name(const ObString &var, const ObBasicSysVar *&val) const
+{
+  ObBasicSysVar *slot = nullptr;
+  const int ret = var.empty() ? OB_INVALID_ARGUMENT : inner_get_sys_var(var, slot);
+  val = slot;
+  return ret;
+}
+
+int ObBasicSessionInfo::get_sys_variable(const ObSysVarClassType id, const ObBasicSysVar *&val) const
+{
+  ObBasicSysVar *slot = nullptr;
+  const int ret = inner_get_sys_var(id, slot);
+  val = slot;
+  return ret;
+}
+
 int ObBasicSessionInfo::get_sys_variable_by_name(const ObString &var, ObBasicSysVar *&val) const
 {
   int ret = OB_SUCCESS;
@@ -1931,7 +1941,7 @@ int ObBasicSessionInfo::get_sys_variable_by_name(const ObString &var, ObBasicSys
   if (OB_UNLIKELY(var.empty())) {
     ret = OB_INVALID_ARGUMENT;
   } else if (OB_FAIL(inner_get_sys_var(var, idx, val))) {
-  } else if (OB_FAIL(login_defaults.make_writable(sys_var_base_version_, idx, session->sys_var_fac_, session->sys_vars_[idx]))) {
+  } else if (OB_FAIL(login_defaults.make_writable(login_defaults_, idx, session->sys_var_fac_, session->sys_vars_[idx]))) {
   } else if (OB_ISNULL(val = session->sys_vars_[idx])) {
     ret = OB_ERR_UNEXPECTED;
   } else {}
@@ -1989,7 +1999,7 @@ int ObBasicSessionInfo::get_sys_variable(const ObSysVarClassType sys_var_id,
   if (OB_UNLIKELY(SYS_VAR_INVALID == sys_var_id)) {
     ret = OB_INVALID_ARGUMENT;
   } else if (OB_FAIL(inner_get_sys_var(sys_var_id, idx, val))) {
-  } else if (OB_FAIL(login_defaults.make_writable(sys_var_base_version_, idx, session->sys_var_fac_, session->sys_vars_[idx]))) {
+  } else if (OB_FAIL(login_defaults.make_writable(login_defaults_, idx, session->sys_var_fac_, session->sys_vars_[idx]))) {
   } else if (OB_ISNULL(val = session->sys_vars_[idx])) {
     ret = OB_ERR_UNEXPECTED;
   }
@@ -3855,10 +3865,10 @@ int ObBasicSessionInfo::load_all_sys_vars_default()
 int ObBasicSessionInfo::clean_all_sys_vars()
 {
   int ret = OB_SUCCESS;
-  if (sys_var_base_version_ < OB_INVALID_VERSION) {
+  if (login_defaults_ != nullptr) {
     MEMSET(sys_vars_, 0, sizeof(sys_vars_));
     sys_var_fac_.destroy();
-    login_defaults.release(sys_var_base_version_);
+    login_defaults.release(login_defaults_);
   }
   for (int64_t i = 0; OB_SUCC(ret) && i < get_sys_var_count(); ++i) {
     if (OB_NOT_NULL(sys_vars_[i])) {
@@ -3887,62 +3897,94 @@ int ObBasicSessionInfo::load_all_sys_vars(ObSchemaGetterGuard &schema_guard)
 int ObBasicSessionInfo::load_all_sys_vars(const ObSysVariableSchema &sys_var_schema, bool sys_var_created)
 {
   int ret = OB_SUCCESS;
-  OZ (clean_all_sys_vars());
   const int64_t version = sys_var_schema.get_schema_version();
   const bool cache_login = !sys_var_created && !is_deserialized_ && version > OB_CORE_SCHEMA_VERSION;
-  LoginDefaults *entry = OB_SUCC(ret) && cache_login ? login_defaults.lookup(version, true) : nullptr;
+  LoginDefaults *entry = cache_login ? login_defaults.acquire(version) : nullptr;
   if (entry != nullptr) {
-    // Each slot is immutable until a mutable accessor detaches it. The factory
-    // owns only private copies and may hold objects from a previous pool user.
+    // Old private slots belong to the factory. All borrowed values remain
+    // alive through the generation pin, including during later slot detaches.
     sys_var_fac_.destroy();
+    login_defaults.release(login_defaults_);
+    login_defaults_ = entry;
+    sys_var_base_version_ = OB_INVALID_VERSION;
     MEMCPY(sys_vars_, entry->vars_, sizeof(sys_vars_));
-    // Negative schema versions identify a live generation pin. The existing
-    // uninitialized and pool-cache sentinel values retain their own meaning.
-    sys_var_base_version_ = -version;
-  } else if (!sys_var_created) {
-    OZ (sys_var_fac_.create_all_sys_vars());
-  }
-  OX (influence_plan_var_indexs_.reset());
-  ObArenaAllocator calc_buf(ObModIds::OB_SQL_SESSION);
-  for (int64_t i = 0; OB_SUCC(ret) && i < get_sys_var_count(); i++) {
-    ObSysVarClassType sys_var_id = ObSysVariables::get_sys_var_id(i);
-    if (entry != nullptr) {
-      OZ (process_session_variable(sys_var_id, sys_vars_[i]->get_value(), false, false));
-    } else {
+    base_sys_var_alloc_.reset();
+    inc_sys_var_alloc1_.reset();
+    inc_sys_var_alloc2_.reset();
+    current_buf_index_ = 0;
+
+    sys_vars_cache_.inc_flags_ = entry->field_flags_;
+    sys_vars_cache_.inc_data_ = entry->fields_;
+    sys_vars_cache_.inc_data_.set_log_row_value_option(entry->fields_.get_log_row_value_option());
+    OZ (influence_plan_var_indexs_.assign(entry->plan_indexes_));
+    OZ (sys_var_inc_info_.assign(entry->deltas_));
+    // These hooks use per-session storage, time-zone metadata or live config.
+    // Scalar cache setters for the remaining variables were run at publication.
+    const ObSysVarClassType per_session[] = {
+      SYS_VAR_OB_LOG_LEVEL, SYS_VAR_TIME_ZONE, SYS_VAR_ERROR_ON_OVERLAP_TIME,
+      SYS_VAR_WAIT_TIMEOUT, SYS_VAR_DEBUG_SYNC, SYS_VAR_OB_GLOBAL_DEBUG_SYNC,
+      SYS_VAR_OB_READ_CONSISTENCY, SYS_VAR__OB_ENABLE_ROLE_IDS, SYS_VAR_OB_MAX_READ_STALE_TIME,
+    };
+    for (int64_t i = 0; OB_SUCC(ret) && i < ARRAYSIZEOF(per_session); ++i) {
+      int64_t idx = -1;
+      OZ (ObSysVarMeta::calc_sys_var_store_idx(per_session[i], idx));
+      OZ (process_session_variable(per_session[i], sys_vars_[idx]->get_value(), false, false));
+    }
+    sys_var_in_pc_str_ = entry->plan_key_;
+    // The first change allocates session-owned space for regeneration.
+    is_first_gen_ = true;
+    need_regenerate_sys_var_str_ = false;
+  } else {
+    OZ (clean_all_sys_vars());
+    if (!sys_var_created) {
+      OZ (sys_var_fac_.create_all_sys_vars());
+    }
+    OX (influence_plan_var_indexs_.reset());
+    ObArenaAllocator calc_buf(ObModIds::OB_SQL_SESSION);
+    for (int64_t i = 0; OB_SUCC(ret) && i < get_sys_var_count(); i++) {
+      const ObSysVarClassType id = ObSysVariables::get_sys_var_id(i);
       const ObSysVarSchema *sys_var = sys_var_schema.get_sysvar_schema(i);
-      OV (OB_NOT_NULL(sys_var), OB_ERR_SYS_VARIABLE_UNKNOWN, sys_var_id, i);
+      OV (OB_NOT_NULL(sys_var), OB_ERR_SYS_VARIABLE_UNKNOWN, id, i);
       OZ (load_sys_variable(calc_buf, sys_var->get_name(), sys_var->get_data_type(),
                             sys_var->get_value(), sys_var->get_min_val(),
                             sys_var->get_max_val(), sys_var->get_flags(), true, i));
-    }
-    if (OB_NOT_NULL(sys_vars_[i]) && OB_SUCC(ret)) {
-      if (sys_vars_[i]->is_influence_plan()) {
-        OZ (influence_plan_var_indexs_.push_back(i));
+      if (OB_SUCC(ret) && sys_vars_[i] != nullptr) {
+        if (sys_vars_[i]->is_influence_plan()) {
+          OZ (influence_plan_var_indexs_.push_back(i));
+        }
+        if (ObSysVariables::get_base_value(i) != sys_vars_[i]->get_value()) {
+          OZ (sys_var_inc_info_.add_sys_var_id(id));
+        }
       }
-      if (ObSysVariables::get_base_value(i) != sys_vars_[i]->get_value()) {
-        OZ (sys_var_inc_info_.add_sys_var_id(sys_var_id));
-        LOG_DEBUG("schema and def not identical", K(sys_var_id), "val", sys_vars_[i]->get_value(),
-                  "def", ObSysVariables::get_base_value(i));
+    }
+    if (!is_deserialized_) {
+      OZ (gen_sys_var_in_pc_str());
+      OX (need_regenerate_sys_var_str_ = false);
+    }
+    if (OB_SUCC(ret) && cache_login) {
+      LoginDefaults *new_entry = OB_NEW(LoginDefaults, ObMemAttr("LoginDefaults"));
+      if (new_entry != nullptr) {
+        new_entry->fields_ = sys_vars_cache_.inc_data_;
+        new_entry->fields_.set_log_row_value_option(sys_vars_cache_.inc_data_.get_log_row_value_option());
+        new_entry->field_flags_ = sys_vars_cache_.inc_flags_;
+        if (OB_SUCCESS == new_entry->init(*this, sys_var_schema, sys_vars_) &&
+            OB_SUCCESS == new_entry->plan_indexes_.assign(influence_plan_var_indexs_) &&
+            OB_SUCCESS == new_entry->deltas_.assign(sys_var_inc_info_) &&
+            OB_SUCCESS == new_entry->values_.write_string(sys_var_in_pc_str_, &new_entry->plan_key_)) {
+          login_defaults.publish(new_entry);
+        } else {
+          ob_delete(new_entry);
+        }
       }
     }
   }
-  if (OB_SUCC(ret) && cache_login && entry == nullptr) {
-    LoginDefaults *new_entry = OB_NEW(LoginDefaults, ObMemAttr("LoginDefaults"));
-    if (new_entry != nullptr) {
-      if (OB_SUCCESS == new_entry->init(*this, sys_var_schema, sys_vars_)) {
-        login_defaults.publish(new_entry);
-      } else {
-        ob_delete(new_entry);
-      }
-    }
-  }
-  release_to_pool_ = OB_SUCC(ret);
   if (!is_deserialized_) {
-    OZ (gen_sys_var_in_pc_str());
     OZ (gen_configs_in_pc_str());
+    OX (eval_sys_var_config_hash_val());
     set_enable_mysql_compatible_dates(
       static_cast<ObSQLSessionInfo *>(this)->get_enable_mysql_compatible_dates_from_config());
   }
+  release_to_pool_ = OB_SUCC(ret);
   return ret;
 }
 

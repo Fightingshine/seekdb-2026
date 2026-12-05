@@ -55,7 +55,7 @@ int ObExprGetSysVar::calc_result_type2(ObExprResType &type,
     if (OB_FAIL(session->sys_variable_exists(var_name, is_exist))) {
     } else {
       if (is_exist) {
-        ObBasicSysVar *sys_var_ptr = NULL;
+        const ObBasicSysVar *sys_var_ptr = NULL;
         if (OB_FAIL(session->get_sys_variable_by_name(var_name, sys_var_ptr))) {
         } else if (OB_ISNULL(sys_var_ptr)) {
           ret = OB_ERR_UNEXPECTED;
@@ -103,7 +103,7 @@ int ObExprGetSysVar::calc_(ObObj &result, const ObString &var_name, const int64_
                            ObSQLSessionInfo *session, ObExecContext *exec_ctx, ObIAllocator &alloc)
 {
   int ret = OB_SUCCESS;
-  ObBasicSysVar *sys_var_ptr = NULL;
+  const ObBasicSysVar *sys_var_ptr = NULL;
   // First retrieve from session (session contains all system variables, including only global ones)
   if (OB_ISNULL(session)) {
     ret = OB_ERR_UNEXPECTED;
@@ -186,7 +186,7 @@ int ObExprGetSysVar::get_session_var(ObObj &result,
         }
       }
     } else {
-      ObBasicSysVar *sys_var = NULL;
+      const ObBasicSysVar *sys_var = NULL;
       if (OB_FAIL(session->get_sys_variable_by_name(var_name, sys_var))) {
       } else if (OB_ISNULL(sys_var)) {
         ret = OB_ERR_UNEXPECTED;

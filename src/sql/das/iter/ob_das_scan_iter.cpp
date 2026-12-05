@@ -65,6 +65,7 @@ public:
   Signature signature_;
   const ObDASScanCtDef *producer_ = nullptr;
   Row **rows_ = nullptr;
+  uint64_t producer_not_null_id_ = OB_INVALID_ID;
   int64_t count_ = 0;
   int64_t used_ = 0;
   bool complete_ = false;
@@ -153,7 +154,7 @@ public:
   }
 
   static bool describe(const storage::ObTableScanParam &param, const ObDASScanCtDef &def,
-                       ObEvalCtx &ctx, Signature &key, ObIArray<ObExpr *> &common, ObExpr *&required)
+                       ObEvalCtx &ctx, Signature &key, ObExpr *&required)
   {
     if (param.key_ranges_.count() != 1 || param.key_ranges_.at(0).is_single_rowkey()
         || !param.range_array_pos_.empty() || !param.mbr_filters_.empty()
@@ -178,8 +179,6 @@ public:
           && expr->args_[0]->type_ == T_REF_COLUMN && expr->args_[0]->obj_meta_.is_collection_sql_type()) {
         if (required != nullptr) { return false; }
         required = expr->args_[0];
-      } else if (OB_SUCCESS != common.push_back(expr)) {
-        return false;
       } else if (!covered_by_range(*expr, def, param.key_ranges_.at(0), ctx)) {
         const int64_t start = expressions.size_;
         if (!encode_expr(*expr, def, ctx, expressions, 0)
@@ -192,7 +191,7 @@ public:
     for (int64_t i = 0; i < parts.count(); ++i) {
       if (!key.put(parts.at(i).length()) || !key.put(parts.at(i).ptr(), parts.at(i).length())) { return false; }
     }
-    return !common.empty();
+    return param.op_filters_->count() > (required == nullptr ? 0 : 1);
   }
 };
 
@@ -200,6 +199,7 @@ int ObDASScanIter::bind_shared_rows()
 {
   int ret = OB_SUCCESS;
   shared_rows_ = nullptr;
+  shared_writer_ = nullptr;
   shared_pos_ = 0;
   shared_not_null_ = -1;
   if (scan_ctdef_->shared_filter_slot_ == 0 || exec_ctx_ == nullptr || eval_ctx_ == nullptr
@@ -214,13 +214,17 @@ int ObDASScanIter::bind_shared_rows()
   if (slot >= exec_ctx_->get_expr_op_size()) {
     return ret;
   }
-  SharedFilterRows::Signature key;
-  ObSEArray<ObExpr *, 8> common;
-  ObExpr *required = nullptr;
-  if (!SharedFilterRows::describe(*scan_param_, *scan_ctdef_, *eval_ctx_, key, common, required)) {
+  auto *cache = static_cast<SharedFilterRows *>(exec_ctx_->get_expr_op_ctx(slot));
+  if (scan_ctdef_->shared_filter_consumer_only_ && (cache == nullptr || !cache->complete_)) {
     return ret;
   }
-  auto *cache = static_cast<SharedFilterRows *>(exec_ctx_->get_expr_op_ctx(slot));
+  SharedFilterRows::Signature key;
+  ObExpr *required = nullptr;
+  if (!SharedFilterRows::describe(*scan_param_, *scan_ctdef_, *eval_ctx_, key, required)) {
+    return ret;
+  }
+  const uint64_t required_id = required == nullptr ? OB_INVALID_ID : SharedFilterRows::column_id(required, *scan_ctdef_);
+  if (required != nullptr && required_id == OB_INVALID_ID) { return ret; }
   if (cache == nullptr) {
     if (OB_FAIL(exec_ctx_->create_expr_op_ctx(slot, cache))) {
       return ret;
@@ -231,74 +235,17 @@ int ObDASScanIter::bind_shared_rows()
         sizeof(SharedFilterRows::Row *) * SharedFilterRows::MAX_ROWS)))) {
       return OB_ALLOCATE_MEMORY_FAILED;
     }
-    // A separate cursor leaves the normal path at its starting position if
-    // materialization reaches its cap. Only the modality-specific NULL test is
-    // postponed; storage still evaluates every common data-table predicate.
-    auto &param = *scan_param_;
-    auto *filters = param.op_filters_;
-    auto *storage_filter = param.pd_storage_filters_;
-    const int32_t flags = param.pd_storage_flag_;
-    ObStoragePushdownFlag pd(flags);
-    pd.set_filter_pushdown(false);
-    pd.set_enable_skip_index(false);
-    param.op_filters_ = &common;
-    param.pd_storage_filters_ = nullptr;
-    param.pd_storage_flag_ = pd.pd_flag_;
-    ObNewRowIterator *cursor = nullptr;
-    bool end = false;
-    if (OB_FAIL(tsc_service_->table_scan(param, cursor))) {
-    } else {
-      ObEvalCtx::BatchInfoScopeGuard guard(*eval_ctx_);
-      while (OB_SUCC(ret) && !end && cache->used_ <= SharedFilterRows::MAX_BYTES
-             && cache->count_ <= SharedFilterRows::MAX_ROWS) {
-        int64_t n = 0;
-        clear_evaluated_flag();
-        if (eval_ctx_->max_batch_size_ > 0) {
-          ret = cursor->get_next_rows(n, eval_ctx_->max_batch_size_);
-        } else {
-          ret = cursor->get_next_row();
-          n = OB_SUCCESS == ret ? 1 : 0;
-        }
-        if (ret == OB_ITER_END) {
-          ret = OB_SUCCESS;
-          end = true;
-        }
-        guard.set_batch_size(n);
-        for (int64_t i = 0; OB_SUCC(ret) && i < n; ++i) {
-          guard.set_batch_idx(i);
-          int64_t bytes = 0;
-          char *buf = nullptr;
-          if (cache->count_ == SharedFilterRows::MAX_ROWS) {
-            ++cache->count_;
-            break;
-          } else if (OB_FAIL(ObChunkDatumStore::Block::row_store_size(*output_, *eval_ctx_, bytes))) {
-          } else if ((cache->used_ += bytes) > SharedFilterRows::MAX_BYTES) {
-            break;
-          } else if (OB_ISNULL(buf = static_cast<char *>(cache->payload_.alloc(bytes)))) {
-            ret = OB_ALLOCATE_MEMORY_FAILED;
-          } else if (OB_FAIL(SharedFilterRows::Row::build(cache->rows_[cache->count_], *output_, *eval_ctx_, buf, bytes))) {
-          } else {
-            ++cache->count_;
-          }
-        }
-      }
-      cache->complete_ = OB_SUCC(ret) && end && cache->count_ <= SharedFilterRows::MAX_ROWS
-                         && cache->used_ <= SharedFilterRows::MAX_BYTES;
-      const int tmp_ret = tsc_service_->revert_scan_iter(cursor);
-      if (OB_SUCC(ret)) { ret = tmp_ret; }
-    }
-    param.op_filters_ = filters;
-    param.pd_storage_filters_ = storage_filter;
-    param.pd_storage_flag_ = flags;
-    if (!cache->complete_) { cache->payload_.reset(); }
-    clear_evaluated_flag();
-    LOG_DEBUG("shared filter projection populated", K(cache->complete_), K(cache->count_), K(cache->used_));
-  }
-  if (OB_FAIL(ret) || !cache->complete_ || key.size_ != cache->signature_.size_
-      || MEMCMP(key.bytes_, cache->signature_.bytes_, key.size_) != 0) {
+    // Observe the rows of the ordinary scan as they are delivered. The
+    // storage iterator keeps its complete filter tree and its own cursor.
+    cache->producer_not_null_id_ = required_id;
+    shared_writer_ = cache;
     return ret;
   }
-  const uint64_t required_id = required == nullptr ? OB_INVALID_ID : SharedFilterRows::column_id(required, *scan_ctdef_);
+  if (!cache->complete_ || key.size_ != cache->signature_.size_
+      || MEMCMP(key.bytes_, cache->signature_.bytes_, key.size_) != 0
+      || (cache->producer_not_null_id_ != OB_INVALID_ID && cache->producer_not_null_id_ != required_id)) {
+    return ret;
+  }
   for (int64_t i = 0; i < output_->count(); ++i) {
     const uint64_t id = SharedFilterRows::column_id(output_->at(i), *scan_ctdef_);
     int64_t j = 0;
@@ -318,6 +265,43 @@ int ObDASScanIter::bind_shared_rows()
     LOG_DEBUG("shared filter projection bound", K(cache->count_), K(shared_not_null_));
   }
   return ret;
+}
+
+// A partial scan (LIMIT, rescan or size cap) is never published. The
+// producer always continues on its original cursor after a cap is hit.
+int ObDASScanIter::cache_shared_batch(int scan_ret, int64_t count)
+{
+  SharedFilterRows &cache = *shared_writer_;
+  int ret = OB_SUCCESS;
+  if (scan_ret != OB_SUCCESS && scan_ret != OB_ITER_END) {
+    return scan_ret;
+  }
+  ObEvalCtx::BatchInfoScopeGuard guard(*eval_ctx_);
+  guard.set_batch_size(count);
+  for (int64_t i = 0; OB_SUCC(ret) && i < count; ++i) {
+    guard.set_batch_idx(i);
+    int64_t bytes = 0;
+    char *buf = nullptr;
+    if (OB_FAIL(ObChunkDatumStore::Block::row_store_size(*output_, *eval_ctx_, bytes))) {
+    } else if (cache.count_ >= SharedFilterRows::MAX_ROWS || bytes > SharedFilterRows::MAX_BYTES - cache.used_) {
+      cache.payload_.reset();
+      cache.rows_ = nullptr;
+      shared_writer_ = nullptr;
+      break;
+    } else if (OB_ISNULL(buf = static_cast<char *>(cache.payload_.alloc(bytes)))) {
+      ret = OB_ALLOCATE_MEMORY_FAILED;
+    } else if (OB_FAIL(SharedFilterRows::Row::build(cache.rows_[cache.count_], *output_, *eval_ctx_, buf, bytes))) {
+    } else {
+      ++cache.count_;
+      cache.used_ += bytes;
+    }
+  }
+  if (OB_SUCC(ret) && shared_writer_ != nullptr && scan_ret == OB_ITER_END) {
+    cache.complete_ = true;
+    shared_writer_ = nullptr;
+    LOG_DEBUG("shared filter projection populated", K(cache.count_), K(cache.used_));
+  }
+  return OB_SUCC(ret) ? scan_ret : ret;
 }
 
 int ObDASScanIter::read_shared_rows(int64_t &count, int64_t capacity)
@@ -362,6 +346,7 @@ int ObDASScanIter::inner_init(ObDASIterParam &param)
 int ObDASScanIter::inner_reuse()
 {
   shared_rows_ = nullptr;
+  shared_writer_ = nullptr;
   int ret = OB_SUCCESS;
   // NOTE: need_switch_param_ should have been set before call reuse().
   if (OB_ISNULL(scan_param_)) {
@@ -377,6 +362,7 @@ int ObDASScanIter::inner_reuse()
 int ObDASScanIter::inner_release()
 {
   shared_rows_ = nullptr;
+  shared_writer_ = nullptr;
   int ret = OB_SUCCESS;
   if (OB_NOT_NULL(result_)) {
     if (OB_FAIL(tsc_service_->revert_scan_iter(result_))) {
@@ -420,6 +406,7 @@ int ObDASScanIter::reuse_result_for_rescan()
 int ObDASScanIter::rescan()
 {
   shared_rows_ = nullptr;
+  shared_writer_ = nullptr;
   int ret = OB_SUCCESS;
   if (OB_ISNULL(scan_param_)) {
     ret = OB_ERR_UNEXPECTED;
@@ -438,6 +425,7 @@ int ObDASScanIter::rescan()
 int ObDASScanIter::advance_scan()
 {
   shared_rows_ = nullptr;
+  shared_writer_ = nullptr;
   int ret = OB_SUCCESS;
   if (OB_ISNULL(scan_param_)) {
     ret = OB_ERR_UNEXPECTED;
@@ -460,7 +448,7 @@ int ObDASScanIter::inner_get_next_row()
     if (ret != OB_ITER_END) {
     }
   }
-  return ret;
+  return shared_writer_ == nullptr ? ret : cache_shared_batch(ret, OB_SUCC(ret) ? 1 : 0);
 }
 
 int ObDASScanIter::inner_get_next_rows(int64_t &count, int64_t capacity)
@@ -476,7 +464,7 @@ int ObDASScanIter::inner_get_next_rows(int64_t &count, int64_t capacity)
   }
   const ObBitVector *skip = nullptr;
   PRINT_VECTORIZED_ROWS(SQL, DEBUG, *eval_ctx_, *output_, count, skip);
-  return ret;
+  return shared_writer_ == nullptr ? ret : cache_shared_batch(ret, count);
 }
 
 void ObDASScanIter::clear_evaluated_flag()

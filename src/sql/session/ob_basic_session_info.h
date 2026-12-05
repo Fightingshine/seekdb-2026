@@ -63,6 +63,7 @@ namespace sql
 {
 class ObExprRegexpSessionVariables;
 class ObPCMemPctConf;
+struct LoginDefaults;
 class ObBasicSessionInfo;
 class ObTenantSQLSessionMgr;
 class ObPhysicalPlan;
@@ -741,7 +742,7 @@ public:
                                      const common::ObDataTypeCastParams &dtc_params,
                                      const share::ObSysVarClassType var_id,
                                      common::ObObj &val);
-  sql::ObBasicSysVar *get_sys_var(const int64_t idx);
+  const sql::ObBasicSysVar *get_sys_var(const int64_t idx) const;
   int64_t get_sys_var_count() const { return share::ObSysVarMeta::ALL_SYS_VARS_COUNT; }
   // deserialized scene need use base_value as baseline.
   int load_default_sys_variable(const bool print_info_log, const bool use_server_defaults, bool is_deserialized = false);
@@ -806,9 +807,11 @@ public:
   int get_sys_variable(const share::ObSysVarClassType sys_var_id, uint64_t &val) const;
   int get_sys_variable(const share::ObSysVarClassType sys_var_id, bool &val) const;
   int get_sys_variable(const share::ObSysVarClassType sys_var_id, sql::ObBasicSysVar *&val) const;
+  int get_sys_variable(const share::ObSysVarClassType sys_var_id, const sql::ObBasicSysVar *&val) const;
   /// @note get system variables by id is prefered
   int get_sys_variable_by_name(const common::ObString &var, common::ObObj &val) const;
   int get_sys_variable_by_name(const common::ObString &var, sql::ObBasicSysVar *&val) const;
+  int get_sys_variable_by_name(const common::ObString &var, const sql::ObBasicSysVar *&val) const;
   int get_sys_variable_by_name(const common::ObString &var, int64_t &val) const;
   ///@}
 
@@ -1699,6 +1702,7 @@ private:
   int64_t global_vars_version_; // version of the loaded global system variables
   int64_t last_ddl_schema_version_; // internal Read-After-DDL schema fence
   int64_t sys_var_base_version_;
+  LoginDefaults *login_defaults_ = nullptr;
   /*******************************************
    * transaction ctrl relative for session
    *******************************************/

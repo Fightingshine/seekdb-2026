@@ -356,8 +356,15 @@ int ObTscCgService::generate_table_param(const ObLogTableScan &op,
   } else if (table_schema->get_semistruct_encoding_type().is_enable_semistruct_encoding() && FALSE_IT(scan_ctdef.table_param_.set_is_enable_semistruct_encoding(true))) {
   } else if (FALSE_IT(scan_ctdef.table_param_.set_is_partition_table(table_schema->is_partitioned_table()))) {
   } else if (OB_FAIL(extract_das_output_column_ids(op, scan_ctdef, *table_schema, cg_ctx, tsc_out_cols))) {
-  } else if (scan_ctdef.shared_filter_slot_ != 0
-             && OB_FAIL(append_array_no_dup(tsc_out_cols, scan_ctdef.access_column_ids_))) {
+  } else if (scan_ctdef.shared_filter_slot_ != 0 && !scan_ctdef.shared_filter_consumer_only_) {
+    // Preserve this branch's normal output. Only sibling distance inputs need
+    // an additional slot; predicate-only JSON/LOB columns stay inside storage.
+    for (int64_t i = 0; OB_SUCC(ret) && i < scan_ctdef.access_column_ids_.count(); ++i) {
+      const ObExpr *expr = scan_ctdef.pd_expr_spec_.access_exprs_.at(i);
+      if (expr->obj_meta_.is_collection_sql_type()) {
+        ret = add_var_to_array_no_dup(tsc_out_cols, scan_ctdef.access_column_ids_.at(i));
+      }
+    }
   }
 
   if (OB_FAIL(ret)) {
@@ -1070,6 +1077,7 @@ int ObTscCgService::generate_das_scan_ctdef(const ObLogTableScan &op,
       shared_filter_slot_ = ++cg_.phy_plan_->get_next_expr_id();
     }
     scan_ctdef.shared_filter_slot_ = shared_filter_slot_;
+    scan_ctdef.shared_filter_consumer_only_ = op.is_shared_filter_consumer_only();
   }
 
   // 1. add basic column

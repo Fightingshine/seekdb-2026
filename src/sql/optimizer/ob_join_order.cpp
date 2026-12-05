@@ -1722,7 +1722,7 @@ static int estimate_match_lookup_fraction(ObLogPlan &plan, ObCostTableScanInfo &
   for (int64_t i = 0; !has_match && i < info.table_filters_.count(); ++i) {
     has_match = info.table_filters_.at(i)->has_flag(CNT_MATCH_EXPR);
   }
-  if (!has_match) {
+  if (!has_match && !info.index_meta_info_.is_fulltext_index_) {
     return ret;
   }
   for (int64_t i = 0; OB_SUCC(ret) && i < info.table_filters_.count(); ++i) {
@@ -1738,17 +1738,33 @@ static int estimate_match_lookup_fraction(ObLogPlan &plan, ObCostTableScanInfo &
              && plan.get_stmt()->is_select_stmt() && !plan.get_optimizer_context().use_default_stat()
              && !is_virtual_table(info.ref_table_id_)
              && OB_FAIL(ObOptSelectivity::calc_selectivity_by_dynamic_sampling(plan.get_selectivity_ctx(), ds, sampled))) {
-  } else if (OB_FAIL(ObOptSelectivity::calculate_selectivity(plan.get_basic_table_metas(),
-             plan.get_selectivity_ctx(), filters, info.match_lookup_sel_, plan.get_predicate_selectivities()))) {
-  } else {
-    // One selective predicate bounds its conjunction even when column
-    // correlations make a product of individual samples unreliable.
-    for (int64_t i = 0; OB_SUCC(ret) && i < sampled.count(); ++i) {
-      info.match_lookup_sel_ = std::min(info.match_lookup_sel_, sampled.at(i).sel_);
-      info.table_filter_sel_ = std::min(info.table_filter_sel_, info.match_lookup_sel_);
-      if (OB_FAIL(guard_sampled_match_binding(plan, *sampled.at(i).expr_))) {
+  }
+  // The statistics/storage pass re-estimates conditional selectivities after
+  // the index range (including its posting frequency) is known. Preserve the
+  // sample on the expression consulted by the selectivity estimator so both
+  // access paths use it for lookup counts and ordered LIMIT re-costing.
+  auto &predicate_sels = plan.get_predicate_selectivities();
+  for (int64_t i = 0; OB_SUCC(ret) && i < sampled.count(); ++i) {
+    const ObRawExpr *expr = sampled.at(i).expr_;
+    const double sel = ObOptSelectivity::revise_between_0_1(sampled.at(i).sel_);
+    if (OB_FAIL(guard_sampled_match_binding(plan, *expr))) {
+    } else {
+      const ObRawExpr *membership = expr->get_expr_type() == T_OP_BOOL ? expr->get_param_expr(0) : expr;
+      int64_t idx = -1;
+      if (ObOptimizerUtil::find_item(predicate_sels, ObExprSelPair(membership, sel), &idx)) {
+        predicate_sels.at(idx).sel_ = sel;
+      } else if (OB_FAIL(predicate_sels.push_back(ObExprSelPair(membership, sel)))) {
       }
     }
+  }
+  if (OB_FAIL(ret) || filters.empty()) {
+  } else if (OB_FAIL(ObOptSelectivity::calculate_selectivity(plan.get_basic_table_metas(),
+          plan.get_selectivity_ctx(), filters, info.match_lookup_sel_, predicate_sels))) {
+  } else {
+    for (int64_t i = 0; i < sampled.count(); ++i) {
+      info.match_lookup_sel_ = std::min(info.match_lookup_sel_, sampled.at(i).sel_);
+    }
+    info.table_filter_sel_ = std::min(info.table_filter_sel_, info.match_lookup_sel_);
   }
   return ret;
 }

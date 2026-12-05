@@ -1920,9 +1920,24 @@ int ObOptEstCostModel::cost_full_table_scan_project(double rows,
                                        * est_cost_info.join_filter_sel_;
   if (OB_FAIL(ObRawExprUtils::extract_column_exprs(est_cost_info.postfix_filters_, 
                                                   filter_columns))) {
-  } else if (OB_FAIL(ObRawExprUtils::extract_column_exprs(est_cost_info.table_filters_, 
-                                                         filter_columns))) {
-  } else if (OB_FAIL(cost_project(project_full_row_count, 
+  }
+  for (int64_t i = 0; OB_SUCC(ret) && i < est_cost_info.table_filters_.count(); ++i) {
+    const ObRawExpr *qual = est_cost_info.table_filters_.at(i);
+    if (OB_ISNULL(qual)) {
+      ret = OB_ERR_UNEXPECTED;
+    } else {
+      const ObRawExpr *arg = qual->get_expr_type() == T_OP_BOOL ? qual->get_param_expr(0) : qual;
+      // MATCH reads posting metadata by document id. Its source text columns
+      // are not projected by the storage filter.
+      if (OB_ISNULL(arg)) {
+        ret = OB_ERR_UNEXPECTED;
+      } else if (arg->get_expr_type() != T_FUN_MATCH_AGAINST &&
+                 OB_FAIL(ObRawExprUtils::extract_column_exprs(qual, filter_columns))) {
+      }
+    }
+  }
+  if (OB_FAIL(ret)) {
+  } else if (OB_FAIL(cost_project(project_full_row_count,
                                   est_cost_info.access_column_items_, 
                                   is_get,
                                   cost))) {

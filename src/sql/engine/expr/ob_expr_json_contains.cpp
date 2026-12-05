@@ -82,6 +82,108 @@ struct ContainsCandidate
   bool ready_ = false;
 };
 
+// The common contiguous array representation has a fixed-width entry table.
+// Unsupported values may compare equal through the full JSON comparator
+// (for example a decimal and an integer), so they must request a fallback.
+uint64_t read_packed_uint(const uint8_t *p, unsigned width)
+{
+  uint64_t value = p[0];
+  for (unsigned i = 1; i < width; ++i) {
+    value |= uint64_t(p[i]) << (8 * i);
+  }
+  return value;
+}
+
+bool read_array_varint(const uint8_t *data, uint64_t size, uint64_t &offset, uint64_t &value)
+{
+  value = 0;
+  for (unsigned shift = 0; shift < 64 && offset < size; shift += 7) {
+    const uint8_t byte = data[offset++];
+    if (shift == 63 && byte > 1) { return false; }
+    value |= uint64_t(byte & 0x7f) << shift;
+    if ((byte & 0x80) == 0) { return true; }
+  }
+  return false;
+}
+
+int match_flat_entry(const uint8_t *array, uint64_t size, uint64_t payload_start,
+                     const uint8_t *entry, unsigned width, const ContainsCandidate &candidate,
+                     const common::json::FlatScalar &needle)
+{
+  using Kind = common::json::FlatScalarKind;
+  uint64_t value = read_packed_uint(entry, width);
+  const bool inlined = (entry[width] & 0x80) != 0;
+  const auto type = static_cast<ObJsonNodeType>(entry[width] & 0x7f);
+  if (!inlined && (value < payload_start || value >= size)) { return -1; }
+  switch (type) {
+    case ObJsonNodeType::J_STRING: {
+      if (inlined || array[value++] != entry[width]) { return -1; }
+      uint64_t length = 0;
+      if (!read_array_varint(array, size, value, length) || length > size - value) { return -1; }
+      // prepare_flat_candidate already validated the slice described by needle.
+      return needle.kind == Kind::String && length == needle.length &&
+             MEMCMP(array + value, candidate.bytes_.data() + needle.value, length) == 0;
+    }
+    case ObJsonNodeType::J_NULL:
+      return needle.kind == Kind::Null;
+    case ObJsonNodeType::J_BOOLEAN:
+      return needle.kind == Kind::Boolean && ((inlined ? value : array[value]) != 0) == (needle.value != 0);
+    case ObJsonNodeType::J_INT:
+    case ObJsonNodeType::J_UINT: {
+      if (!inlined) {
+        uint64_t pos = value;
+        if (!read_array_varint(array, size, pos, value)) { return -1; }
+      } else if (type == ObJsonNodeType::J_INT && width < 8 && (entry[width - 1] & 0x80) != 0) {
+        value |= UINT64_MAX << (width * 8);
+      }
+      const bool negative = type == ObJsonNodeType::J_INT && static_cast<int64_t>(value) < 0;
+      return needle.kind == (negative ? Kind::Negative : Kind::Nonnegative) && needle.value == value;
+    }
+    default:
+      return -1;
+  }
+}
+
+int probe_array(const ObString &target, const ContainsCandidate &candidate)
+{
+  constexpr uint8_t DOC_HEADER = 30;
+  auto *data = reinterpret_cast<const uint8_t *>(target.ptr());
+  uint64_t size = target.length();
+  if (size > 0 && data[0] == DOC_HEADER) {
+    if (size < 8) { return -1; }
+    const uint64_t extension = read_packed_uint(data, 8) >> 22;
+    if (extension > size) { return -1; }
+    if (extension != 0 && extension != size) {
+      // A partially updated document can refer to a forwarded payload.
+      return common::json::probe_flat_array(rust::Slice<const uint8_t>(data, size), candidate.bytes_,
+          rust::Slice<const common::json::FlatScalar>(candidate.entries_, candidate.count_));
+    }
+    size -= 8;
+    data += 8;
+  }
+  if (size < 2 || data[0] != static_cast<uint8_t>(ObJsonNodeType::J_ARRAY)) { return -1; }
+  const unsigned width = 1U << (data[1] & 3);
+  const unsigned count_width = 1U << ((data[1] >> 2) & 3);
+  const unsigned size_width = 1U << ((data[1] >> 4) & 3);
+  const unsigned header = 2 + count_width + size_width;
+  if (size < header) { return -1; }
+  const uint64_t count = read_packed_uint(data + 2, count_width);
+  const uint64_t array_size = read_packed_uint(data + 2 + count_width, size_width);
+  if (array_size > size || header > array_size || count > (array_size - header) / (width + 1)) { return -1; }
+  const uint64_t payload_start = header + count * (width + 1);
+  for (int64_t n = 0; n < candidate.count_; ++n) {
+    bool found = false;
+    for (uint64_t i = 0; !found && i < count; ++i) {
+      int match = match_flat_entry(data, array_size, payload_start, data + header + i * (width + 1),
+                                   width, candidate, candidate.entries_[n]);
+      if (match < 0) { return -1; }
+      found = match != 0;
+    }
+    if (!found) { return 0; }
+  }
+  return 1;
+}
+
 class JsonContainsCtx : public ObExprOperatorCtx
 {
 public:
@@ -157,9 +259,7 @@ int eval_contains_row(const ObExpr &expr, ObEvalCtx &ctx, JsonContainsCtx &cache
   common::json::BoolResult comparison = common::json::BoolResult();
   int8_t probe = -1;
   if (OB_SUCC(ret) && !is_null_result && !target_binary.empty() && candidate.count_ >= 0) {
-    probe = common::json::probe_flat_array(rust::Slice<const uint8_t>(
-        reinterpret_cast<const uint8_t *>(target_binary.ptr()), target_binary.length()),
-        candidate.bytes_, rust::Slice<const common::json::FlatScalar>(candidate.entries_, candidate.count_));
+    probe = probe_array(target_binary, candidate);
   }
   if (probe >= 0) {
     comparison.value = probe != 0;

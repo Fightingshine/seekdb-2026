@@ -66,7 +66,7 @@ int ObMPUtils::add_changed_session_info(OMPKOK &ok_pkt, sql::ObSQLSessionInfo &s
                                                      changed))) {
       } else if (changed) {
         ObStringKV str_kv;
-        sql::ObBasicSysVar *sys_var_ptr = NULL;
+        const sql::ObBasicSysVar *sys_var_ptr = NULL;
         if (OB_FAIL(share::ObSysVarMeta::get_sys_var_name_by_id(change_var.id_, str_kv.key_))) {
         } else if (OB_FAIL(session.get_sys_variable(change_var.id_, sys_var_ptr))){
         } else if (OB_ISNULL(sys_var_ptr)) {

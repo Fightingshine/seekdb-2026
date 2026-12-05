@@ -260,7 +260,7 @@ int ObBasicSysVar::log_err_wrong_value_for_var(int error_no, const ObObj &val) c
 
 int ObBasicSysVar::check_and_convert(ObExecContext &ctx,
                                      const ObSetVar &set_var,
-                                     const ObObj &in_val, ObObj &out_val)
+                                     const ObObj &in_val, ObObj &out_val) const
 {
   int ret = OB_SUCCESS;
   ObObj cur_val = in_val;
@@ -272,7 +272,7 @@ int ObBasicSysVar::check_and_convert(ObExecContext &ctx,
   return ret;
 }
 
-int ObBasicSysVar::check_update_type(const ObSetVar &set_var, const ObObj &val)
+int ObBasicSysVar::check_update_type(const ObSetVar &set_var, const ObObj &val) const
 {
   UNUSED(set_var);
   UNUSED(val);
@@ -281,7 +281,7 @@ int ObBasicSysVar::check_update_type(const ObSetVar &set_var, const ObObj &val)
 
 int ObBasicSysVar::do_check_and_convert(ObExecContext &ctx,
                                         const ObSetVar &set_var,
-                                        const ObObj &in_val, ObObj &out_val)
+                                        const ObObj &in_val, ObObj &out_val) const
 {
   UNUSED(ctx);
   int ret = OB_SUCCESS;
@@ -295,7 +295,7 @@ int ObBasicSysVar::do_check_and_convert(ObExecContext &ctx,
 
 int ObBasicSysVar::session_update(ObExecContext &ctx,
                                   const ObSetVar &set_var,
-                                  const ObObj &val)
+                                  const ObObj &val) const
 {
   int ret = OB_SUCCESS;
   ObString extra_var_name;
@@ -430,7 +430,7 @@ int ObBasicSysVar::session_update(ObExecContext &ctx,
 
 int ObBasicSysVar::update(ObExecContext &ctx,
                           const ObSetVar &set_var,
-                          const ObObj &val)
+                          const ObObj &val) const
 {
   int ret = OB_SUCCESS;
   if (NULL != on_update_) {
@@ -702,7 +702,7 @@ void ObTypeLibSysVar::reset()
   type_lib_.reset();
 }
 
-int ObTypeLibSysVar::check_update_type(const ObSetVar &set_var, const ObObj &val)
+int ObTypeLibSysVar::check_update_type(const ObSetVar &set_var, const ObObj &val) const
 {
   int ret = OB_SUCCESS;
   // In order to behave like MySQL, we do not check if flags_ contains share::ObSysVarFlag::NULLABLE here,
@@ -764,7 +764,7 @@ int ObTypeLibSysVar::find_type(const ObString &type, int64_t &type_index) const
 
 int ObTypeLibSysVar::do_check_and_convert(ObExecContext &ctx,
                                           const ObSetVar &set_var,
-                                          const ObObj &in_val, ObObj &out_val)
+                                          const ObObj &in_val, ObObj &out_val) const
 {
   UNUSED(ctx);
   int ret = OB_SUCCESS;
@@ -846,7 +846,7 @@ int ObEnumSysVar::inner_to_select_obj(ObIAllocator &allocator,
   return ret;
 }
 
-int ObCharsetSysVar::check_update_type(const ObSetVar &set_var, const ObObj &val)
+int ObCharsetSysVar::check_update_type(const ObSetVar &set_var, const ObObj &val) const
 {
   int ret = OB_SUCCESS;
   if (true == set_var.is_set_default_
@@ -863,7 +863,7 @@ int ObCharsetSysVar::check_update_type(const ObSetVar &set_var, const ObObj &val
 
 int ObCharsetSysVar::do_check_and_convert(ObExecContext &ctx,
                                           const ObSetVar &set_var,
-                                          const ObObj &in_val, ObObj &out_val)
+                                          const ObObj &in_val, ObObj &out_val) const
 {
   UNUSED(ctx);
   int ret = OB_SUCCESS;
@@ -909,7 +909,7 @@ int ObCharsetSysVar::do_check_and_convert(ObExecContext &ctx,
   return ret;
 }
 
-int ObTinyintSysVar::check_update_type(const ObSetVar &set_var, const ObObj &val)
+int ObTinyintSysVar::check_update_type(const ObSetVar &set_var, const ObObj &val) const
 {
   int ret = OB_SUCCESS;
   if (true == set_var.is_set_default_
@@ -926,7 +926,7 @@ int ObTinyintSysVar::check_update_type(const ObSetVar &set_var, const ObObj &val
 int ObTinyintSysVar::do_check_and_convert(ObExecContext &ctx,
                                           const ObSetVar &set_var,
                                           const ObObj &in_val,
-                                          ObObj &out_val)
+                                          ObObj &out_val) const
 {
   UNUSED(ctx);
   int ret = OB_SUCCESS;
@@ -938,7 +938,7 @@ int ObTinyintSysVar::do_check_and_convert(ObExecContext &ctx,
   return ret;
 }
 
-int ObIntSysVar::check_update_type(const ObSetVar &set_var, const ObObj &val)
+int ObIntSysVar::check_update_type(const ObSetVar &set_var, const ObObj &val) const
 {
   int ret = OB_SUCCESS;
   if (true == set_var.is_set_default_
@@ -955,7 +955,7 @@ int ObIntSysVar::check_update_type(const ObSetVar &set_var, const ObObj &val)
 int ObIntSysVar::do_check_and_convert(ObExecContext &ctx,
                                       const ObSetVar &set_var,
                                       const ObObj &in_val,
-                                      ObObj &out_val)
+                                      ObObj &out_val) const
 {
   int ret = OB_SUCCESS;
   bool is_converted = false;
@@ -985,7 +985,7 @@ int ObIntSysVar::do_check_and_convert(ObExecContext &ctx,
 int ObIntSysVar::do_convert(ObExecContext &ctx,
                             const common::ObObj &in_val,
                             common::ObObj &out_val,
-                            bool &is_converted)
+                            bool &is_converted) const
 {
   int ret = OB_SUCCESS;
   is_converted = false;
@@ -1105,7 +1105,7 @@ int ObIntSysVar::do_convert(ObExecContext &ctx,
 int ObStrictRangeIntSysVar::do_check_and_convert(ObExecContext &ctx,
                                                  const ObSetVar &set_var,
                                                  const ObObj &in_val,
-                                                 ObObj &out_val)
+                                                 ObObj &out_val) const
 {
   int ret = OB_SUCCESS;
   ObExprCtx expr_ctx;
@@ -1178,7 +1178,7 @@ int ObStrictRangeIntSysVar::do_check_and_convert(ObExecContext &ctx,
   return ret;
 }
 
-int ObNumericSysVar::check_update_type(const ObSetVar &set_var, const ObObj &val)
+int ObNumericSysVar::check_update_type(const ObSetVar &set_var, const ObObj &val) const
 {
   int ret = OB_SUCCESS;
   if (true == set_var.is_set_default_
@@ -1192,7 +1192,7 @@ int ObNumericSysVar::check_update_type(const ObSetVar &set_var, const ObObj &val
 
 int ObNumericSysVar::do_check_and_convert(ObExecContext &ctx,
                                           const ObSetVar &set_var,
-                                          const ObObj &in_val, ObObj &out_val)
+                                          const ObObj &in_val, ObObj &out_val) const
 {
   int ret = OB_SUCCESS;
   bool is_converted = false;
@@ -1211,7 +1211,7 @@ int ObNumericSysVar::do_check_and_convert(ObExecContext &ctx,
 int ObNumericSysVar::do_convert(ObExecContext &ctx,
                                 const common::ObObj &in_val,
                                 common::ObObj &out_val,
-                                bool &is_converted)
+                                bool &is_converted) const
 {
   int ret = OB_SUCCESS;
   is_converted = false;
@@ -1243,7 +1243,7 @@ int ObNumericSysVar::do_convert(ObExecContext &ctx,
   return ret;
 }
 
-int ObVarcharSysVar::check_update_type(const ObSetVar &set_var, const ObObj &val)
+int ObVarcharSysVar::check_update_type(const ObSetVar &set_var, const ObObj &val) const
 {
   int ret = OB_SUCCESS;
   if (true == set_var.is_set_default_
@@ -1257,7 +1257,7 @@ int ObVarcharSysVar::check_update_type(const ObSetVar &set_var, const ObObj &val
 
 int ObVarcharSysVar::do_check_and_convert(ObExecContext &ctx,
                                           const ObSetVar &set_var,
-                                          const ObObj &in_val, ObObj &out_val)
+                                          const ObObj &in_val, ObObj &out_val) const
 {
   // TODO do implicit conversion like mysql
   UNUSED(ctx);
@@ -1269,7 +1269,7 @@ int ObVarcharSysVar::do_check_and_convert(ObExecContext &ctx,
   return OB_SUCCESS;
 }
 
-int ObTimeZoneSysVar::check_update_type(const ObSetVar &set_var, const ObObj &val)
+int ObTimeZoneSysVar::check_update_type(const ObSetVar &set_var, const ObObj &val) const
 {
   int ret = OB_SUCCESS;
   if (true == set_var.is_set_default_
@@ -1281,7 +1281,7 @@ int ObTimeZoneSysVar::check_update_type(const ObSetVar &set_var, const ObObj &va
   return ret;
 }
 
-int ObTimeZoneSysVar::find_pos_time_zone(ObExecContext &ctx, const ObString &str_val)
+int ObTimeZoneSysVar::find_pos_time_zone(ObExecContext &ctx, const ObString &str_val) const
 {
   int ret = OB_SUCCESS;
   ObSQLSessionInfo *session = ctx.get_my_session();
@@ -1309,7 +1309,7 @@ int ObTimeZoneSysVar::find_pos_time_zone(ObExecContext &ctx, const ObString &str
 
 int ObTimeZoneSysVar::do_check_and_convert(ObExecContext &ctx,
                                            const ObSetVar &set_var,
-                                           const ObObj &in_val, ObObj &out_val)
+                                           const ObObj &in_val, ObObj &out_val) const
 {
   UNUSED(ctx);
   int ret = OB_SUCCESS;
@@ -1350,7 +1350,7 @@ int ObTimeZoneSysVar::do_check_and_convert(ObExecContext &ctx,
 
 int ObSqlModeVar::do_check_and_convert(ObExecContext &ctx,
                                        const ObSetVar &set_var,
-                                       const ObObj &in_val, ObObj &out_val)
+                                       const ObObj &in_val, ObObj &out_val) const
 {
   UNUSED(ctx);
   int ret = OB_SUCCESS;
@@ -2612,7 +2612,7 @@ int ObPreProcessSysVars::init_sys_var(const ObIArray<std::pair<ObString, ObStrin
   return ret;
 }
 
-int ObSetSysVar::find_set(const ObString &str)
+int ObSetSysVar::find_set(const ObString &str) const
 {
   int ret = OB_SUCCESS;
   char *buf = NULL;

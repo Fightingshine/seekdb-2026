@@ -1301,7 +1301,7 @@ int ObDynamicSamplingUtils::get_ds_table_param(ObOptimizerContext &ctx,
       ds_table_param.table_name_ = table_item->table_name_;
       ds_table_param.alias_name_ = table_item->alias_name_;
     }
-  } else {
+  } else if (ds_level != ObDynamicSamplingLevel::NO_DYNAMIC_SAMPLING) {
     ret = OB_ERR_UNEXPECTED;
   }
   return ret;

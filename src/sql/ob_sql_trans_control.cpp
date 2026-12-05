@@ -286,6 +286,11 @@ int ObSqlTransControl::end_trans(ObSQLSessionInfo *session,
         || OB_TRANS_COMMITED == ret
         || OB_TRANS_ROLLBACKED == ret
         || rollback_tx_ended;
+      // Rollback already finished the read-only descriptor. Leave acquisition
+      // lazy: many explicit read transactions end with COM_QUIT.
+      if (is_explicit && is_rollback && rollback_tx_ended && data_plane::tx_desc_is_clean(session->get_tx_desc())) {
+        reuse_tx = false;
+      }
       reset_session_tx_state(session, reuse_tx, reset_trans_variable);
     }
   }

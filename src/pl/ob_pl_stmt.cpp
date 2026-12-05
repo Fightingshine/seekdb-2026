@@ -1404,7 +1404,7 @@ int ObPLExternalNS::resolve_external_symbol(const common::ObString &name,
     break;
   case SESSION_VAR:
   case GLOBAL_VAR: {
-      ObBasicSysVar *sys_var = NULL;
+      const ObBasicSysVar *sys_var = NULL;
       if (OB_FAIL(session_info.get_sys_variable_by_name(name, sys_var))) {
         if (OB_ERR_SYS_VARIABLE_UNKNOWN == ret) {
           //If not found, exit is sufficient, no error here, the caller will check ObPLExternalNS::INVALID_VAR to report an error
