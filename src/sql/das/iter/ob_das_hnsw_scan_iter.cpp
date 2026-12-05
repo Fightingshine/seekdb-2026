@@ -15,6 +15,7 @@
  */
 
 #define USING_LOG_PREFIX SQL_DAS
+#include <algorithm>
 #include "rust/config.h"
 #include "lib/worker.h"
 #include "sql/das/iter/ob_das_hnsw_scan_iter.h"
@@ -1094,6 +1095,16 @@ int ObDASHNSWScanIter::refine_cosine_cutoff(const int64_t *vids, const int64_t c
   return ret;
 }
 
+// The unquantized scan prefers the incremental distance for every VID. Only
+// consult the snapshot if at least one VID was missing from that index.
+static bool needs_snapshot_probe(ObPluginVectorIndexAdaptor &adaptor,
+                                 const float *incremental, int64_t count)
+{
+  return adaptor.get_snap_data_() != nullptr
+      && (incremental == nullptr ||
+          std::find(incremental, incremental + count, -1.0f) != incremental + count);
+}
+
 int ObDASHNSWScanIter::process_adaptor_state_pre_filter_brute_force_not_bq(
                         ObVectorQueryAdaptorResultContext *ada_ctx,
                         ObPluginVectorIndexAdaptor* adaptor,
@@ -1126,7 +1137,8 @@ int ObDASHNSWScanIter::process_adaptor_state_pre_filter_brute_force_not_bq(
     ret = OB_BAD_NULL_ERROR;
   } else if (OB_FAIL(max_heap.init())) {
   } else if (OB_FAIL(adaptor->vsag_query_vids(reinterpret_cast<float *>(search_vec.ptr()), brute_vids, brute_cnt, distances_inc, false, search_vec.length()))) {
-  } else if (OB_FAIL(adaptor->vsag_query_vids(reinterpret_cast<float *>(search_vec.ptr()), brute_vids, brute_cnt, distances_snap, true, search_vec.length()))) {
+  } else if (needs_snapshot_probe(*adaptor, distances_inc, brute_cnt)
+             && OB_FAIL(adaptor->vsag_query_vids(reinterpret_cast<float *>(search_vec.ptr()), brute_vids, brute_cnt, distances_snap, true, search_vec.length()))) {
   } else if (distances_inc == nullptr && distances_snap == nullptr) {
     need_complete_data = check_need_complete_data ? true : false;
   } else if (distances_inc == nullptr || distances_snap == nullptr) {
@@ -1280,8 +1292,9 @@ int ObDASHNSWScanIter::process_empty_filter_fallback(
     } else if (OB_FAIL(THIS_WORKER.check_status())) {
     } else if (OB_FAIL(adaptor->vsag_query_vids(reinterpret_cast<float *>(query_cond_.query_vector_.ptr()),
                                                 batch, batch_count, inc, false, query_cond_.query_vector_.length()))) {
-    } else if (OB_FAIL(adaptor->vsag_query_vids(reinterpret_cast<float *>(query_cond_.query_vector_.ptr()),
-                                                batch, batch_count, snap, true, query_cond_.query_vector_.length()))) {
+    } else if (needs_snapshot_probe(*adaptor, inc, batch_count)
+               && OB_FAIL(adaptor->vsag_query_vids(reinterpret_cast<float *>(query_cond_.query_vector_.ptr()),
+                                                   batch, batch_count, snap, true, query_cond_.query_vector_.length()))) {
     } else {
       for (int64_t i = 0; i < batch_count && !need_complete_data; ++i) {
         const bool is_snap = OB_ISNULL(inc) || inc[i] == -1;
@@ -2111,6 +2124,43 @@ int ObDASHNSWScanIter::get_relevance(ObIAllocator &allocator, ObIArray<double*> 
   return ret;
 }
 
+// Scan ranges copy the ObRowkey header but borrow its ObObj array. Populate all
+// keys from the current batch in one arena allocation, retaining variable-width
+// key data until the mapping scan is done.
+static int append_prefilter_keys(ObIAllocator &allocator, const ExprFixedArray &exprs,
+                                 ObEvalCtx &ctx, int64_t rows, uint64_t table_id,
+                                 ObTableScanParam &scan)
+{
+  int ret = OB_SUCCESS;
+  const int64_t columns = exprs.count();
+  ObObj *cells = nullptr;
+  if (OB_UNLIKELY(columns <= 0)) {
+    ret = OB_ERR_UNEXPECTED;
+  } else if (OB_ISNULL(cells = OB_NEW_ARRAY(ObObj, &allocator, columns * rows))) {
+    ret = OB_ALLOCATE_MEMORY_FAILED;
+  }
+  for (int64_t col = 0; OB_SUCC(ret) && col < columns; ++col) {
+    const ObExpr &expr = *exprs.at(col);
+    const ObDatumVector values = expr.locate_expr_datumvector(ctx);
+    for (int64_t i = 0; OB_SUCC(ret) && i < rows; ++i) {
+      const ObDatum &datum = *values.at(i);
+      ObObj &cell = cells[i * columns + col];
+      if (OB_ISNULL(datum.ptr_)) {
+        ret = OB_ERR_UNEXPECTED;
+      } else if (OB_FAIL(datum.to_obj(cell, expr.obj_meta_, expr.obj_datum_map_))) {
+      } else if (cell.need_deep_copy()) {
+        ObObj borrowed = cell;
+        ret = ob_write_obj(allocator, borrowed, cell);
+      }
+    }
+  }
+  for (int64_t i = 0; OB_SUCC(ret) && i < rows; ++i) {
+    ObRowkey key(cells + i * columns, columns);
+    ret = ObDasVecScanUtils::set_lookup_key(key, scan, table_id);
+  }
+  return ret;
+}
+
 int ObDASHNSWScanIter::get_vid_from_idx_filter(
     ObVectorQueryAdaptorResultContext *ada_ctx,
     ObPluginVectorIndexAdaptor* adaptor,
@@ -2163,15 +2213,19 @@ int ObDASHNSWScanIter::get_vid_from_idx_filter(
       }
       if (OB_FAIL(ret)) {
       } else if (can_retry_ && !go_brute_force_ && OB_FAIL(check_pre_filter_need_retry())) {
-      } else {
-        ObEvalCtx::BatchInfoScopeGuard guard(*vec_aux_rtdef_->eval_ctx_);
-        guard.set_batch_size(scan_row_cnt);
-        for(int i = 0; OB_SUCC(ret) && i < scan_row_cnt; i++) {
-          guard.set_batch_idx(i);
-          ObRowkey *rowkey;
-          if(OB_FAIL(get_rowkey(*ada_ctx->get_tmp_allocator(), rowkey))) {
-          } else if (OB_FAIL(ObDasVecScanUtils::set_lookup_key(*rowkey, rowkey_vid_scan_param_, rowkey_vid_ctdef->ref_table_id_))) {
-          } else if (if_add_relevance && OB_FAIL(get_relevance(vec_op_alloc_, relevance_record))) {
+      } else if (scan_row_cnt > 0) {
+        const ObDASScanCtDef *key_ctdef = nullptr;
+        ObDASScanRtDef *key_rtdef = nullptr;
+        if (OB_FAIL(get_ctdef_with_rowkey_exprs(key_ctdef, key_rtdef))) {
+        } else if (OB_FAIL(append_prefilter_keys(*ada_ctx->get_tmp_allocator(), key_ctdef->rowkey_exprs_,
+                                                 *key_rtdef->eval_ctx_, scan_row_cnt,
+                                                 rowkey_vid_ctdef->ref_table_id_, rowkey_vid_scan_param_))) {
+        } else if (if_add_relevance) {
+          ObEvalCtx::BatchInfoScopeGuard guard(*vec_aux_rtdef_->eval_ctx_);
+          guard.set_batch_size(scan_row_cnt);
+          for (int64_t i = 0; OB_SUCC(ret) && i < scan_row_cnt; ++i) {
+            guard.set_batch_idx(i);
+            ret = get_relevance(vec_op_alloc_, relevance_record);
           }
         }
       }

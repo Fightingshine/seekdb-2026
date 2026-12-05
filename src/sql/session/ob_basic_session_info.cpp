@@ -3726,6 +3726,81 @@ int ObBasicSessionInfo::load_all_sys_vars(ObSchemaGetterGuard &schema_guard)
   return ret;
 }
 
+namespace
+{
+// Numeric startup defaults and ranges are independent of session NLS state.
+// Keep the original bytes alongside the typed value so schema overrides
+// (including SET GLOBAL) always miss the template when their text differs.
+struct LoginIntegerField
+{
+  char text_[24];
+  int32_t len_;
+  ObObj value_;
+
+  bool init(ObObjType type, const ObString &text)
+  {
+    len_ = text.length();
+    if (len_ > static_cast<int32_t>(sizeof(text_))) {
+      return false;
+    } else if (len_ == 0) {
+      value_.set_null(); // empty range is unbounded
+    } else {
+      MEMCPY(text_, text.ptr(), len_);
+      const ObCollationType cs = ObCharset::get_system_collation();
+      if (type == ObIntType) {
+        int64_t n = 0;
+        if (OB_SUCCESS != common_string_integer(CM_NONE, ObVarcharType, cs, text, true, n)) {
+          return false;
+        }
+        value_.set_int(type, n);
+      } else {
+        uint64_t n = 0;
+        if (OB_SUCCESS != common_string_unsigned_integer(CM_NONE, ObVarcharType, cs, text, true, n)) {
+          return false;
+        }
+        value_.set_uint(type, n);
+      }
+    }
+    return true;
+  }
+
+  bool matches(const ObString &text) const
+  {
+    return len_ == text.length() && (len_ == 0 || 0 == MEMCMP(text_, text.ptr(), len_));
+  }
+};
+
+struct LoginIntegerTemplate
+{
+  ObObjType type_ = ObUnknownType;
+  LoginIntegerField value_, min_, max_;
+  bool matches(const ObSysVarSchema &schema) const
+  {
+    return type_ != ObUnknownType && type_ == schema.get_data_type()
+        && value_.matches(schema.get_value()) && min_.matches(schema.get_min_val())
+        && max_.matches(schema.get_max_val());
+  }
+};
+
+struct LoginIntegerTemplates
+{
+  LoginIntegerTemplate entries_[ObSysVarMeta::ALL_SYS_VARS_COUNT];
+  LoginIntegerTemplates()
+  {
+    for (int64_t i = 0; i < ObSysVariables::get_amount(); ++i) {
+      LoginIntegerTemplate &entry = entries_[i];
+      const ObObjType type = ObSysVariables::get_type(i);
+      const ObString text = ObSysVariables::get_base_str_value(i);
+      if ((type == ObIntType || type == ObUInt64Type) && !text.empty()
+          && entry.value_.init(type, text) && entry.min_.init(type, ObSysVariables::get_min(i))
+          && entry.max_.init(type, ObSysVariables::get_max(i))) {
+        entry.type_ = type;
+      }
+    }
+  }
+};
+} // namespace
+
 int ObBasicSessionInfo::load_all_sys_vars(const ObSysVariableSchema &sys_var_schema, bool sys_var_created)
 {
   int ret = OB_SUCCESS;
@@ -3735,13 +3810,24 @@ int ObBasicSessionInfo::load_all_sys_vars(const ObSysVariableSchema &sys_var_sch
   }
   OX (influence_plan_var_indexs_.reset());
   ObArenaAllocator calc_buf(ObModIds::OB_SQL_SESSION);
+  static const LoginIntegerTemplates templates;
   for (int64_t i = 0; OB_SUCC(ret) && i < get_sys_var_count(); i++) {
     ObSysVarClassType sys_var_id = ObSysVariables::get_sys_var_id(i);
     const ObSysVarSchema *sys_var = sys_var_schema.get_sysvar_schema(i);
     OV (OB_NOT_NULL(sys_var), OB_ERR_SYS_VARIABLE_UNKNOWN, sys_var_id, i);
-    OZ (load_sys_variable(calc_buf, sys_var->get_name(), sys_var->get_data_type(),
-                          sys_var->get_value(), sys_var->get_min_val(),
-                          sys_var->get_max_val(), sys_var->get_flags(), true, i /*store_idx*/));
+    const LoginIntegerTemplate &entry = templates.entries_[i];
+    if (OB_SUCC(ret) && entry.matches(*sys_var)) {
+      ObBasicSysVar *var = NULL;
+      OZ (create_sys_var(sys_var_id, i, var));
+      OV (OB_NOT_NULL(var));
+      OZ (var->init(entry.value_.value_, entry.min_.value_, entry.max_.value_,
+                    entry.type_, sys_var->get_flags()));
+      OZ (process_session_variable(sys_var_id, entry.value_.value_, false, false));
+    } else {
+      OZ (load_sys_variable(calc_buf, sys_var->get_name(), sys_var->get_data_type(),
+                            sys_var->get_value(), sys_var->get_min_val(),
+                            sys_var->get_max_val(), sys_var->get_flags(), true, i /*store_idx*/));
+    }
     if (OB_NOT_NULL(sys_vars_[i]) && OB_SUCC(ret)) {
       if (sys_vars_[i]->is_influence_plan()) {
         OZ (influence_plan_var_indexs_.push_back(i));
