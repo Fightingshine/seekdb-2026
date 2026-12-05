@@ -1616,7 +1616,7 @@ public:
   {
     int ret = OB_SUCCESS;
     if (count_ == capacity_) {
-      const int next = std::min(capacity_ * 4, limit_);
+      const int next = capacity_ * 4 > limit_ / 2 ? limit_ : capacity_ * 4;
       int64_t *grown = nullptr;
       if (OB_UNLIKELY(next <= capacity_)) {
         ret = OB_SIZE_OVERFLOW;
@@ -2443,7 +2443,6 @@ int ObDASHNSWScanIter::process_adaptor_state_pre_filter_with_idx_filter(
     ObVidBound bound;
     if (OB_FAIL(adaptor->get_vid_bound(bound))) {
     } else if (!ada_ctx->is_prefilter_valid() && OB_FAIL(ada_ctx->init_prefilter(bound.min_vid_, bound.max_vid_))) {
-
     } else if (use_vid_) {
       ret = get_vid_from_idx_filter(ada_ctx, adaptor, vids, brute_cnt, is_vectorized, batch_row_count);
     } else {
