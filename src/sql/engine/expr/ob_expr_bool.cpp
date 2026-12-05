@@ -217,6 +217,132 @@ inline int get_bool<>(const ObString &j_str,
   return ret;
 }
 
+static int eval_batch_bool_for_integer_type(const ObExpr &expr, ObEvalCtx &ctx,
+                                            const ObBitVector &skip, const int64_t batch_size)
+{
+  int ret = OB_SUCCESS;
+  if (OB_FAIL(expr.args_[0]->eval_batch(ctx, skip, batch_size))) {
+    LOG_WARN("eval arg 0 batch failed", K(ret));
+  } else {
+    ObDatum *results = expr.locate_batch_datums(ctx);
+    ObBitVector &eval_flags = expr.get_evaluated_flags(ctx);
+    if (OB_LIKELY(expr.args_[0]->is_batch_result())) {
+      const ObDatum *src = expr.args_[0]->locate_batch_datums(ctx);
+      for (int64_t i = 0; i < batch_size; ++i) {
+        if (skip.at(i) || eval_flags.at(i)) {
+          continue;
+        }
+        if (OB_UNLIKELY(src[i].is_null())) {
+          results[i].set_null();
+        } else {
+          results[i].set_int32(0 == src[i].get_int() ? 0 : 1);
+        }
+        eval_flags.set(i);
+      }
+    } else {
+      const ObDatum &src = expr.args_[0]->locate_expr_datum(ctx);
+      const bool is_null = src.is_null();
+      const int32_t val = is_null ? 0 : (0 == src.get_int() ? 0 : 1);
+      for (int64_t i = 0; i < batch_size; ++i) {
+        if (skip.at(i) || eval_flags.at(i)) {
+          continue;
+        }
+        if (is_null) {
+          results[i].set_null();
+        } else {
+          results[i].set_int32(val);
+        }
+        eval_flags.set(i);
+      }
+    }
+  }
+  return ret;
+}
+
+static int eval_batch_bool_for_float_type(const ObExpr &expr, ObEvalCtx &ctx,
+                                          const ObBitVector &skip, const int64_t batch_size)
+{
+  int ret = OB_SUCCESS;
+  if (OB_FAIL(expr.args_[0]->eval_batch(ctx, skip, batch_size))) {
+    LOG_WARN("eval arg 0 batch failed", K(ret));
+  } else {
+    ObDatum *results = expr.locate_batch_datums(ctx);
+    ObBitVector &eval_flags = expr.get_evaluated_flags(ctx);
+    if (OB_LIKELY(expr.args_[0]->is_batch_result())) {
+      const ObDatum *src = expr.args_[0]->locate_batch_datums(ctx);
+      for (int64_t i = 0; i < batch_size; ++i) {
+        if (skip.at(i) || eval_flags.at(i)) {
+          continue;
+        }
+        if (OB_UNLIKELY(src[i].is_null())) {
+          results[i].set_null();
+        } else {
+          results[i].set_int32(0 == src[i].get_float() ? 0 : 1);
+        }
+        eval_flags.set(i);
+      }
+    } else {
+      const ObDatum &src = expr.args_[0]->locate_expr_datum(ctx);
+      const bool is_null = src.is_null();
+      const int32_t val = is_null ? 0 : (0 == src.get_float() ? 0 : 1);
+      for (int64_t i = 0; i < batch_size; ++i) {
+        if (skip.at(i) || eval_flags.at(i)) {
+          continue;
+        }
+        if (is_null) {
+          results[i].set_null();
+        } else {
+          results[i].set_int32(val);
+        }
+        eval_flags.set(i);
+      }
+    }
+  }
+  return ret;
+}
+
+static int eval_batch_bool_for_double_type(const ObExpr &expr, ObEvalCtx &ctx,
+                                           const ObBitVector &skip, const int64_t batch_size)
+{
+  int ret = OB_SUCCESS;
+  if (OB_FAIL(expr.args_[0]->eval_batch(ctx, skip, batch_size))) {
+    LOG_WARN("eval arg 0 batch failed", K(ret));
+  } else {
+    ObDatum *results = expr.locate_batch_datums(ctx);
+    ObBitVector &eval_flags = expr.get_evaluated_flags(ctx);
+    if (OB_LIKELY(expr.args_[0]->is_batch_result())) {
+      const ObDatum *src = expr.args_[0]->locate_batch_datums(ctx);
+      for (int64_t i = 0; i < batch_size; ++i) {
+        if (skip.at(i) || eval_flags.at(i)) {
+          continue;
+        }
+        if (OB_UNLIKELY(src[i].is_null())) {
+          results[i].set_null();
+        } else {
+          results[i].set_int32(0 == src[i].get_double() ? 0 : 1);
+        }
+        eval_flags.set(i);
+      }
+    } else {
+      const ObDatum &src = expr.args_[0]->locate_expr_datum(ctx);
+      const bool is_null = src.is_null();
+      const int32_t val = is_null ? 0 : (0 == src.get_double() ? 0 : 1);
+      for (int64_t i = 0; i < batch_size; ++i) {
+        if (skip.at(i) || eval_flags.at(i)) {
+          continue;
+        }
+        if (is_null) {
+          results[i].set_null();
+        } else {
+          results[i].set_int32(val);
+        }
+        eval_flags.set(i);
+      }
+    }
+  }
+  return ret;
+}
+
 int ObExprBool::cg_expr(ObExprCGCtx &expr_cg_ctx,
                         const ObRawExpr &raw_expr,
                         ObExpr &rt_expr) const
@@ -241,16 +367,19 @@ int ObExprBool::cg_expr(ObExprCGCtx &expr_cg_ctx,
       case ObUInt64Type:
       case ObBitType: {
           rt_expr.eval_func_ = calc_bool_expr_for_integer_type;
+          rt_expr.eval_batch_func_ = eval_batch_bool_for_integer_type;
           break;
       }
       case ObFloatType:
       case ObUFloatType:{
           rt_expr.eval_func_ = calc_bool_expr_for_float_type;
+          rt_expr.eval_batch_func_ = eval_batch_bool_for_float_type;
           break;
       }
       case ObDoubleType:
       case ObUDoubleType: {
           rt_expr.eval_func_ = calc_bool_expr_for_double_type;
+          rt_expr.eval_batch_func_ = eval_batch_bool_for_double_type;
           break;
       }
       case ObJsonType: {

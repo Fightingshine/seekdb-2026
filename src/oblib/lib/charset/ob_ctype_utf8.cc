@@ -22,6 +22,9 @@
 *
 */
 
+#include <stdint.h>
+#include <string.h>
+
 #include "lib/charset/ob_byteorder.h"
 #include "lib/charset/ob_ctype.h"
 #include "lib/charset/mb_wc.h"
@@ -120,7 +123,7 @@ static inline size_t ob_well_formed_len_utf8mb4(const ObCharsetInfo *cs,
   return (size_t) (b - b_start);
 }
 
-static int ob_mb_wc_utf8mb4(const ObCharsetInfo *cs __attribute__((unused)),
+static inline int ob_mb_wc_utf8mb4(const ObCharsetInfo *cs __attribute__((unused)),
                  ob_wc_t * pwc, const uchar *s, const uchar *e)
 {
   uchar c;
@@ -302,6 +305,22 @@ static inline void ob_tosort_unicode(ObUnicaseInfo *uni_plane, ob_wc_t *wc, unsi
   }
 }
 
+static inline void ob_skip_ascii_equal_swar(
+    const unsigned char *&src, const unsigned char *se,
+    const unsigned char *&dst, const unsigned char *te)
+{
+  while (src + 8 <= se && dst + 8 <= te) {
+    uint64_t a, b;
+    memcpy(&a, src, 8);
+    memcpy(&b, dst, 8);
+    if (a != b || ((a & 0x8080808080808080ULL) != 0)) {
+      break;
+    }
+    src += 8;
+    dst += 8;
+  }
+}
+
 static int ob_strnncoll_utf8mb4(const ObCharsetInfo *cs,
                      const unsigned char *src, size_t srclen,
                      const unsigned char *dst, size_t dstlen,
@@ -311,6 +330,45 @@ static int ob_strnncoll_utf8mb4(const ObCharsetInfo *cs,
   const unsigned char *se = src + srclen;
   const unsigned char *te = dst + dstlen;
   ObUnicaseInfo *uni_plane = cs->caseinfo;
+  ob_skip_ascii_equal_swar(src, se, dst, te);
+  if (OB_LIKELY(uni_plane != NULL && uni_plane->maxchar >= 0x7F && uni_plane->page[0] != NULL)) {
+    const ObUnicaseInfoChar *page0 = uni_plane->page[0];
+    if (OB_LIKELY(!(cs->state & OB_CS_LOWER_SORT))) {
+      while (src < se && dst < te) {
+        const unsigned char c1 = *src;
+        const unsigned char c2 = *dst;
+        if (OB_UNLIKELY(((c1 | c2) & 0x80) != 0)) {
+          break;
+        }
+        if (c1 != c2) {
+          const uint32_t w1 = page0[c1].sort;
+          const uint32_t w2 = page0[c2].sort;
+          if (w1 != w2) {
+            return w1 > w2 ? 1 : -1;
+          }
+        }
+        ++src;
+        ++dst;
+      }
+    } else {
+      while (src < se && dst < te) {
+        const unsigned char c1 = *src;
+        const unsigned char c2 = *dst;
+        if (OB_UNLIKELY(((c1 | c2) & 0x80) != 0)) {
+          break;
+        }
+        if (c1 != c2) {
+          const uint32_t w1 = page0[c1].tolower;
+          const uint32_t w2 = page0[c2].tolower;
+          if (w1 != w2) {
+            return w1 > w2 ? 1 : -1;
+          }
+        }
+        ++src;
+        ++dst;
+      }
+    }
+  }
   while ( src < se && dst < te ) {
     int s_res = ob_mb_wc_utf8mb4(cs, &src_wc, src, se);
     int t_res = ob_mb_wc_utf8mb4(cs, &dst_wc, dst, te);
@@ -381,6 +439,45 @@ static int ob_strnncollsp_utf8mb4(const ObCharsetInfo *cs,
   ob_wc_t src_wc = 0, dst_wc = 0;
   const unsigned char *se= src + srclen, *te= dst + dstlen;
   ObUnicaseInfo *uni_plane= cs->caseinfo;
+  ob_skip_ascii_equal_swar(src, se, dst, te);
+  if (OB_LIKELY(uni_plane != NULL && uni_plane->maxchar >= 0x7F && uni_plane->page[0] != NULL)) {
+    const ObUnicaseInfoChar *page0 = uni_plane->page[0];
+    if (OB_LIKELY(!(cs->state & OB_CS_LOWER_SORT))) {
+      while (src < se && dst < te) {
+        const unsigned char c1 = *src;
+        const unsigned char c2 = *dst;
+        if (OB_UNLIKELY(((c1 | c2) & 0x80) != 0)) {
+          break;
+        }
+        if (c1 != c2) {
+          const uint32_t w1 = page0[c1].sort;
+          const uint32_t w2 = page0[c2].sort;
+          if (w1 != w2) {
+            return w1 > w2 ? 1 : -1;
+          }
+        }
+        ++src;
+        ++dst;
+      }
+    } else {
+      while (src < se && dst < te) {
+        const unsigned char c1 = *src;
+        const unsigned char c2 = *dst;
+        if (OB_UNLIKELY(((c1 | c2) & 0x80) != 0)) {
+          break;
+        }
+        if (c1 != c2) {
+          const uint32_t w1 = page0[c1].tolower;
+          const uint32_t w2 = page0[c2].tolower;
+          if (w1 != w2) {
+            return w1 > w2 ? 1 : -1;
+          }
+        }
+        ++src;
+        ++dst;
+      }
+    }
+  }
   while ( src < se && dst < te ) {
     int s_res= ob_mb_wc_utf8mb4(cs, &src_wc, src, se);
     int t_res= ob_mb_wc_utf8mb4(cs, &dst_wc, dst, te);
@@ -394,6 +491,20 @@ static int ob_strnncollsp_utf8mb4(const ObCharsetInfo *cs,
     } else {
       src +=s_res;
       dst +=t_res;
+    }
+  }
+  if (OB_LIKELY(src == se && dst == te)) {
+    return 0;
+  }
+  if (!diff_if_only_endspace_difference) {
+    if (src < se) {
+      if (OB_LIKELY(*src != ' ')) {
+        return (*src < ' ') ? -1 : 1;
+      }
+    } else if (dst < te) {
+      if (OB_LIKELY(*dst != ' ')) {
+        return (*dst < ' ') ? 1 : -1;
+      }
     }
   }
   srclen = (size_t) (se-src);
@@ -830,6 +941,19 @@ static void ob_hash_sort_utf8mb4(const ObCharsetInfo *cs, const unsigned char *s
   }
 
   if (NULL == hash_algo) {
+    if (OB_LIKELY(uni_plane != NULL && uni_plane->maxchar >= 0x7F && uni_plane->page[0] != NULL)) {
+      const ObUnicaseInfoChar *page0 = uni_plane->page[0];
+      const bool lower_sort = (cs->state & OB_CS_LOWER_SORT) != 0;
+      while (src < end && *src < 0x80) {
+        const uint32_t w = lower_sort ? page0[*src].tolower : page0[*src].sort;
+        ob_hash_add(n1, n2, (unsigned int)(w & 0xFF));
+        ob_hash_add(n1, n2, (unsigned int)((w >> 8) & 0xFF));
+        if (OB_UNLIKELY(w > 0xFFFF)) {
+          ob_hash_add(n1, n2, (unsigned int)((w >> 16) & 0xFF));
+        }
+        ++src;
+      }
+    }
     while ((res= ob_mb_wc_utf8mb4(cs, &wc, (unsigned char*) src, (unsigned char*) end)) > 0) {
       ob_tosort_unicode(uni_plane, &wc, cs->state);
       ob_hash_add(n1, n2, (unsigned int) (wc & 0xFF));
@@ -840,6 +964,23 @@ static void ob_hash_sort_utf8mb4(const ObCharsetInfo *cs, const unsigned char *s
       src+= res;
     }
   } else {
+    if (OB_LIKELY(uni_plane != NULL && uni_plane->maxchar >= 0x7F && uni_plane->page[0] != NULL)) {
+      const ObUnicaseInfoChar *page0 = uni_plane->page[0];
+      const bool lower_sort = (cs->state & OB_CS_LOWER_SORT) != 0;
+      while (src < end && *src < 0x80) {
+        const uint32_t w = lower_sort ? page0[*src].tolower : page0[*src].sort;
+        if (OB_UNLIKELY(length > HASH_BUFFER_LENGTH - 2 || (HASH_BUFFER_LENGTH - 2 == length && w > 0xFFFF))) {
+          *n1 = hash_algo((void*) &data, length, *n1);
+          length = 0;
+        }
+        data[length++] = (unsigned char)w;
+        data[length++] = (unsigned char)(w >> 8);
+        if (OB_UNLIKELY(w > 0xFFFF)) {
+          data[length++] = (unsigned char)(w >> 16);
+        }
+        ++src;
+      }
+    }
     while ((res= ob_mb_wc_utf8mb4(cs, &wc, (unsigned char*) src, (unsigned char*) end)) > 0) {
       ob_tosort_unicode(uni_plane, &wc, cs->state);
       if (length > HASH_BUFFER_LENGTH - 2 || (HASH_BUFFER_LENGTH - 2 == length && wc > 0xFFFF)) {

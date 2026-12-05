@@ -71,6 +71,22 @@ int ObMvccValueIterator::lock_for_read_(const ObQueryFlag &flag)
   // the resolved mvcc read position
   version_iter_ = NULL;
 
+  // Fast path for normal committed snapshot reads: avoids 5 flag reloads and avoids
+  // cross-core cache-line bouncing on snapshot_version_barrier_ when no safe-read
+  // barrier is armed (ObMvccRow::trans_commit only reads it when is_safe_read_barrier()).
+  if (OB_LIKELY(NULL != iter && !flag.iter_uncommitted_row() && !ctx_->is_weak_read())) {
+    if (OB_LIKELY(iter->is_committed() && !iter->is_incomplete())) {
+      if (OB_LIKELY(ctx_->get_snapshot_version() >= iter->trans_version_.atomic_load())) {
+        version_iter_ = iter;
+        if (OB_UNLIKELY(iter->is_safe_read_barrier() && !flag.is_prewarm() && !iter->is_elr())) {
+          iter->set_snapshot_version_barrier(ctx_->snapshot_.version_,
+                                             ObMvccTransNode::NORMAL_READ_BIT);
+        }
+        return OB_SUCCESS;
+      }
+    }
+  }
+
   while (OB_SUCC(ret) && NULL != iter && NULL == version_iter_) {
     if (OB_FAIL(lock_for_read_inner_(flag, iter))) {
     }
@@ -82,7 +98,8 @@ int ObMvccValueIterator::lock_for_read_(const ObQueryFlag &flag)
       version_iter_->set_safe_read_barrier(true);
       version_iter_->set_snapshot_version_barrier(ctx_->snapshot_.version_,
                                                   ObMvccTransNode::WEAK_READ_BIT);
-    } else if (!flag.is_prewarm() && !version_iter_->is_elr()) {
+    } else if (OB_UNLIKELY(version_iter_->is_safe_read_barrier())
+               && !flag.is_prewarm() && !version_iter_->is_elr()) {
       version_iter_->set_snapshot_version_barrier(ctx_->snapshot_.version_,
                                                   ObMvccTransNode::NORMAL_READ_BIT);
     }
@@ -306,6 +323,11 @@ int ObMvccValueIterator::get_next_node(const void *&tnode)
       bool is_lock_node = false;
       if (NULL == version_iter_) {
         ret = OB_ITER_END;
+      } else if (OB_LIKELY(version_iter_->is_committed())) {
+        if (OB_FAIL(version_iter_->is_lock_node(is_lock_node))) {
+        } else if (OB_LIKELY(!is_lock_node)) {
+          tnode = static_cast<const void *>(version_iter_);
+        }
       } else if (OB_FAIL(try_cleanout_tx_node_(version_iter_))) {
       } else if (OB_FAIL(version_iter_->is_lock_node(is_lock_node))) {
       } else if (!(version_iter_->is_aborted()              // skip abort version

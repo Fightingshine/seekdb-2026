@@ -546,23 +546,90 @@ uint32_t ObCharset::locate(ObCollationType collation_type,
   return result;
 }
 
+static OB_INLINE unsigned char ob_utf8mb4_ci_ascii_sort(unsigned char c)
+{
+  return (c >= 'a' && c <= 'z') ? static_cast<unsigned char>(c - 32) : c;
+}
+
+static OB_INLINE bool ob_try_fast_cmp_utf8mb4_general_ci(
+    const unsigned char *&s1, const unsigned char *e1,
+    const unsigned char *&s2, const unsigned char *e2,
+    int &cmp_out)
+{
+  while (s1 + 8 <= e1 && s2 + 8 <= e2) {
+    uint64_t a, b;
+    memcpy(&a, s1, 8);
+    memcpy(&b, s2, 8);
+    if (a != b || ((a & 0x8080808080808080ULL) != 0)) {
+      break;
+    }
+    s1 += 8;
+    s2 += 8;
+  }
+  while (s1 < e1 && s2 < e2) {
+    const unsigned char c1 = *s1;
+    const unsigned char c2 = *s2;
+    if (OB_UNLIKELY(((c1 | c2) & 0x80) != 0)) {
+      return false;
+    }
+    if (c1 != c2) {
+      const unsigned char w1 = ob_utf8mb4_ci_ascii_sort(c1);
+      const unsigned char w2 = ob_utf8mb4_ci_ascii_sort(c2);
+      if (w1 != w2) {
+        cmp_out = w1 > w2 ? 1 : -1;
+        return true;
+      }
+    }
+    ++s1;
+    ++s2;
+  }
+  cmp_out = 0;
+  return true;
+}
+
 int ObCharset::strcmp(ObCollationType collation_type,
                       const char *str1,
                       int64_t str1_len,
                       const char *str2,
                       int64_t str2_len)
 {
-  int result = 0;
-  if (is_argument_valid(collation_type, str1, str1_len, str2, str2_len)) {
-    const ObCharsetInfo *cs = get_charset(collation_type);
+  const ObCharsetInfo *cs = NULL;
+  if (OB_LIKELY(collation_type > CS_TYPE_INVALID && collation_type < CS_TYPE_MAX
+                && OB_NOT_NULL(cs = get_charset_uninit(collation_type))
+                && str1_len >= 0 && str2_len >= 0
+                && (0 == str1_len || OB_NOT_NULL(str1))
+                && (0 == str2_len || OB_NOT_NULL(str2)))) {
+    if (OB_LIKELY(CS_TYPE_UTF8MB4_GENERAL_CI == collation_type)) {
+      const unsigned char *s1 = reinterpret_cast<const unsigned char *>(str1);
+      const unsigned char *s2 = reinterpret_cast<const unsigned char *>(str2);
+      const unsigned char *e1 = s1 + str1_len;
+      const unsigned char *e2 = s2 + str2_len;
+      int cmp_out = 0;
+      if (OB_LIKELY(ob_try_fast_cmp_utf8mb4_general_ci(s1, e1, s2, e2, cmp_out))) {
+        return (0 != cmp_out) ? cmp_out : static_cast<int>((e1 - s1) - (e2 - s2));
+      }
+      return cs->coll->strnncoll(cs, s1, static_cast<size_t>(e1 - s1),
+                                 s2, static_cast<size_t>(e2 - s2), false);
+    }
+    if (CS_TYPE_UTF8MB4_BIN == collation_type) {
+      const size_t min_len = static_cast<size_t>(str1_len < str2_len ? str1_len : str2_len);
+      if (min_len > 0) {
+        const int c = memcmp(str1, str2, min_len);
+        if (0 != c) {
+          return c;
+        }
+      }
+      return static_cast<int>(str1_len - str2_len);
+    }
     const bool t_is_prefix = false;
-    result = cs->coll->strnncoll(cs,
-                              reinterpret_cast<const unsigned char *>(str1),
-                              str1_len,
-                              reinterpret_cast<const unsigned char *>(str2),
-                              str2_len, t_is_prefix);
+    return cs->coll->strnncoll(cs,
+                               reinterpret_cast<const unsigned char *>(str1),
+                               str1_len,
+                               reinterpret_cast<const unsigned char *>(str2),
+                               str2_len, t_is_prefix);
   }
-  return result;
+  (void)is_argument_valid(collation_type, str1, str1_len, str2, str2_len);
+  return 0;
 }
 
 int ObCharset::strcmpsp(ObCollationType collation_type,
@@ -572,17 +639,77 @@ int ObCharset::strcmpsp(ObCollationType collation_type,
                         int64_t str2_len,
                         bool cmp_endspace)
 {
-  int result = 0;
-  if (is_argument_valid(collation_type, str1, str1_len, str2, str2_len)) {
-    const ObCharsetInfo *cs = get_charset(collation_type);
-    result = cs->coll->strnncollsp(cs,
-                                reinterpret_cast<const unsigned char *>(str1),
-                                str1_len,
-                                reinterpret_cast<const unsigned char *>(str2),
-                                str2_len,
-                                cmp_endspace);
+  const ObCharsetInfo *cs = NULL;
+  if (OB_LIKELY(collation_type > CS_TYPE_INVALID && collation_type < CS_TYPE_MAX
+                && OB_NOT_NULL(cs = get_charset_uninit(collation_type))
+                && str1_len >= 0 && str2_len >= 0
+                && (0 == str1_len || OB_NOT_NULL(str1))
+                && (0 == str2_len || OB_NOT_NULL(str2)))) {
+    if (OB_LIKELY(CS_TYPE_UTF8MB4_GENERAL_CI == collation_type)) {
+      const unsigned char *s1 = reinterpret_cast<const unsigned char *>(str1);
+      const unsigned char *s2 = reinterpret_cast<const unsigned char *>(str2);
+      const unsigned char *e1 = s1 + str1_len;
+      const unsigned char *e2 = s2 + str2_len;
+      int cmp_out = 0;
+      if (OB_LIKELY(ob_try_fast_cmp_utf8mb4_general_ci(s1, e1, s2, e2, cmp_out))) {
+        if (0 != cmp_out) {
+          return cmp_out;
+        }
+        if (OB_LIKELY(s1 == e1 && s2 == e2)) {
+          return 0;
+        }
+        if (!cmp_endspace) {
+          if (s1 < e1 && OB_LIKELY(*s1 != ' ')) {
+            return (*s1 < ' ') ? -1 : 1;
+          }
+          if (s2 < e2 && OB_LIKELY(*s2 != ' ')) {
+            return (*s2 < ' ') ? 1 : -1;
+          }
+        }
+      }
+      return cs->coll->strnncollsp(cs, s1, static_cast<size_t>(e1 - s1),
+                                   s2, static_cast<size_t>(e2 - s2), cmp_endspace);
+    }
+    if (CS_TYPE_UTF8MB4_BIN == collation_type) {
+      const size_t min_len = static_cast<size_t>(str1_len < str2_len ? str1_len : str2_len);
+      if (min_len > 0) {
+        const int c = memcmp(str1, str2, min_len);
+        if (0 != c) {
+          return c;
+        }
+      }
+      if (OB_LIKELY(str1_len == str2_len)) {
+        return 0;
+      }
+      if (!cmp_endspace) {
+        if (str1_len > str2_len) {
+          const unsigned char ch = static_cast<unsigned char>(str1[min_len]);
+          if (OB_LIKELY(ch != ' ')) {
+            return (ch < ' ') ? -1 : 1;
+          }
+        } else {
+          const unsigned char ch = static_cast<unsigned char>(str2[min_len]);
+          if (OB_LIKELY(ch != ' ')) {
+            return (ch < ' ') ? 1 : -1;
+          }
+        }
+      }
+      return cs->coll->strnncollsp(cs,
+                                   reinterpret_cast<const unsigned char *>(str1 + min_len),
+                                   static_cast<size_t>(str1_len - static_cast<int64_t>(min_len)),
+                                   reinterpret_cast<const unsigned char *>(str2 + min_len),
+                                   static_cast<size_t>(str2_len - static_cast<int64_t>(min_len)),
+                                   cmp_endspace);
+    }
+    return cs->coll->strnncollsp(cs,
+                                 reinterpret_cast<const unsigned char *>(str1),
+                                 str1_len,
+                                 reinterpret_cast<const unsigned char *>(str2),
+                                 str2_len,
+                                 cmp_endspace);
   }
-  return result;
+  (void)is_argument_valid(collation_type, str1, str1_len, str2, str2_len);
+  return 0;
 }
 
 size_t ObCharset::casedn(const ObCollationType collation_type, char *src, size_t src_len,
