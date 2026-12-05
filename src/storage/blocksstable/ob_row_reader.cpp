@@ -318,6 +318,50 @@ int ObClusterColumnReader::read_column_from_buf(
   return ret;
 }
 
+// Read a validated dense slot without an indirect offset lookup per boundary.
+// Offsets in a flat row may be unaligned.
+template <typename T>
+static int64_t dense_offset(const void *offsets, int64_t idx)
+{
+  T value;
+  MEMCPY(&value, static_cast<const char *>(offsets) + idx * sizeof(T), sizeof(T));
+  return value;
+}
+
+int ObClusterColumnReader::read_narrow_datum(int64_t idx, bool lob, ObStorageDatum &datum)
+{
+  if (is_sparse_row_ || lob) {
+    return read_storage_datum(idx, datum);
+  }
+  const auto special = static_cast<ObRowHeader::SPECIAL_VAL>(read_special_value(idx));
+  if (special != ObRowHeader::VAL_NORMAL && special != ObRowHeader::VAL_ENCODING_NORMAL) {
+    return read_datum(idx, datum);
+  }
+  int64_t start;
+  int64_t end;
+  const bool last = idx + 1 == column_cnt_;
+  switch (offset_bytes_) {
+    case ObColClusterInfoMask::BYTES_UINT8:
+      start = dense_offset<uint8_t>(column_offset_, idx);
+      end = last ? cell_end_pos_ : dense_offset<uint8_t>(column_offset_, idx + 1);
+      break;
+    case ObColClusterInfoMask::BYTES_UINT16:
+      start = dense_offset<uint16_t>(column_offset_, idx);
+      end = last ? cell_end_pos_ : dense_offset<uint16_t>(column_offset_, idx + 1);
+      break;
+    case ObColClusterInfoMask::BYTES_UINT32:
+      start = dense_offset<uint32_t>(column_offset_, idx);
+      end = last ? cell_end_pos_ : dense_offset<uint32_t>(column_offset_, idx + 1);
+      break;
+    default:
+      return read_datum(idx, datum);
+  }
+  if (OB_UNLIKELY(start > end || end > cell_end_pos_)) {
+    return OB_SIZE_OVERFLOW;
+  }
+  return read_column_from_buf(start, end, special, datum);
+}
+
 int ObClusterColumnReader::read_datum(const int64_t column_idx, ObStorageDatum &datum)
 {
   int ret = OB_SUCCESS;
@@ -403,6 +447,9 @@ int ObRowReader::read_memtable_row(
         ? &cols_index.array_[0] : nullptr;
     const int64_t stored_columns = row_header_->get_column_count();
     const bool single_cluster = row_header_->is_single_cluster();
+    const ObColDescIArray *descs = single_cluster && request_count <= 4
+        ? &read_info.get_columns_desc() : nullptr;
+    const auto *narrow_cols = descs != nullptr && descs->count() >= request_count ? descs->get_data() : nullptr;
     if (single_cluster && OB_FAIL(analyze_info_and_init_reader(0))) {
     }
     for (int64_t i = 0; OB_SUCC(ret) && i < request_count; ++i) {
@@ -410,8 +457,12 @@ int ObRowReader::read_memtable_row(
         const int32_t store_idx = projection != nullptr ? projection[i] : cols_index.at(i);
         if (store_idx >= 0 && store_idx < stored_columns) {
           ObStorageDatum &cell = datum_row.storage_datums_[i];
-          ret = single_cluster ? cluster_reader_.read_storage_datum(store_idx, cell)
-                               : read_specific_column_in_cluster(store_idx, cell);
+          if (narrow_cols != nullptr) {
+            ret = cluster_reader_.read_narrow_datum(store_idx, narrow_cols[i].col_type_.is_lob_storage(), cell);
+          } else {
+            ret = single_cluster ? cluster_reader_.read_storage_datum(store_idx, cell)
+                                 : read_specific_column_in_cluster(store_idx, cell);
+          }
           if (OB_SUCC(ret) && !cell.is_nop()) {
             nop_bitmap.set_false(i);
           }
@@ -564,6 +615,28 @@ int ObRowReader::read_row(
     }
   }
   reset();
+  return ret;
+}
+
+int ObRowReader::read_projected_columns(const char *row, int64_t len, const int32_t *indexes,
+                                        const int32_t *slots, const bool *lob, int64_t count,
+                                        ObStorageDatum *datums)
+{
+  int ret = setup_row(row, len);
+  if (OB_SUCC(ret)) {
+    const bool single = row_header_->is_single_cluster();
+    if (single && OB_FAIL(analyze_info_and_init_reader(0))) {
+    }
+    for (int64_t i = 0; OB_SUCC(ret) && i < count; ++i) {
+      ObStorageDatum &cell = datums[slots[i]];
+      if (indexes[i] < 0 || indexes[i] >= row_header_->get_column_count()) {
+        cell.set_nop();
+      } else {
+        ret = single ? cluster_reader_.read_narrow_datum(indexes[i], lob[i], cell)
+                     : read_specific_column_in_cluster(indexes[i], cell);
+      }
+    }
+  }
   return ret;
 }
 

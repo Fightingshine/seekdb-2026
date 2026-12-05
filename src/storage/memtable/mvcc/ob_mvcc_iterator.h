@@ -116,6 +116,14 @@ public:
     return (NULL != version_iter_);
   }
   virtual int get_next_node(const void *&tnode);
+  // Both cursors are used by one reader while its memtable handle is pinned.
+  void save_position(ObMvccValueIterator &dst) const
+  {
+    dst.is_inited_ = is_inited_;
+    dst.ctx_ = ctx_;
+    dst.value_ = value_;
+    dst.version_iter_ = version_iter_;
+  }
   void reset()
   {
     is_inited_ = false;

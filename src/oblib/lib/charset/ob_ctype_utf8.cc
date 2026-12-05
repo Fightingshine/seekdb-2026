@@ -22,6 +22,9 @@
 *
 */
 
+#include <stdint.h>
+#include <string.h>
+
 #include "lib/charset/ob_byteorder.h"
 #include "lib/charset/ob_ctype.h"
 #include "lib/charset/mb_wc.h"
@@ -120,7 +123,7 @@ static inline size_t ob_well_formed_len_utf8mb4(const ObCharsetInfo *cs,
   return (size_t) (b - b_start);
 }
 
-static int ob_mb_wc_utf8mb4(const ObCharsetInfo *cs __attribute__((unused)),
+static inline int ob_mb_wc_utf8mb4(const ObCharsetInfo *cs __attribute__((unused)),
                  ob_wc_t * pwc, const uchar *s, const uchar *e)
 {
   uchar c;
@@ -302,6 +305,22 @@ static inline void ob_tosort_unicode(ObUnicaseInfo *uni_plane, ob_wc_t *wc, unsi
   }
 }
 
+// Identical ASCII code points have identical weights in this collation.
+static inline void skip_equal_ascii_prefix(const uchar *&left, const uchar *left_end,
+                                           const uchar *&right, const uchar *right_end)
+{
+  while (left_end - left >= 8 && right_end - right >= 8) {
+    uint64_t a, b;
+    memcpy(&a, left, sizeof(a));
+    memcpy(&b, right, sizeof(b));
+    if (a != b || (a & UINT64_C(0x8080808080808080)) != 0) {
+      break;
+    }
+    left += sizeof(a);
+    right += sizeof(b);
+  }
+}
+
 static int ob_strnncoll_utf8mb4(const ObCharsetInfo *cs,
                      const unsigned char *src, size_t srclen,
                      const unsigned char *dst, size_t dstlen,
@@ -311,6 +330,7 @@ static int ob_strnncoll_utf8mb4(const ObCharsetInfo *cs,
   const unsigned char *se = src + srclen;
   const unsigned char *te = dst + dstlen;
   ObUnicaseInfo *uni_plane = cs->caseinfo;
+  skip_equal_ascii_prefix(src, se, dst, te);
   while ( src < se && dst < te ) {
     int s_res = ob_mb_wc_utf8mb4(cs, &src_wc, src, se);
     int t_res = ob_mb_wc_utf8mb4(cs, &dst_wc, dst, te);
@@ -381,6 +401,7 @@ static int ob_strnncollsp_utf8mb4(const ObCharsetInfo *cs,
   ob_wc_t src_wc = 0, dst_wc = 0;
   const unsigned char *se= src + srclen, *te= dst + dstlen;
   ObUnicaseInfo *uni_plane= cs->caseinfo;
+  skip_equal_ascii_prefix(src, se, dst, te);
   while ( src < se && dst < te ) {
     int s_res= ob_mb_wc_utf8mb4(cs, &src_wc, src, se);
     int t_res= ob_mb_wc_utf8mb4(cs, &dst_wc, dst, te);

@@ -24,6 +24,14 @@ namespace oceanbase {
 
 namespace memtable {
 
+class ObMemtableDataHeader;
+struct VisibleScanRow
+{
+  const common::ObStoreRowkey *key_ = nullptr;
+  const ObMemtableDataHeader *head_ = nullptr;
+  ObMvccValueIterator cursor_;
+};
+
 class ObMemtableSingleRowReader {
 public:
   ObMemtableSingleRowReader()
@@ -42,6 +50,12 @@ public:
   int init_a_new_range(const blocksstable::ObDatumRange &new_range_to_scan);
   int get_next_row(const blocksstable::ObDatumRow *&row);
   int fill_in_next_row(blocksstable::ObDatumRow &row);
+  static constexpr int64_t MAX_FILTERS = 8;
+  struct FilterSample { uint32_t seen_ = 0; uint32_t rejected_ = 0; };
+  FilterSample &sample(int64_t i) { return samples_[i]; }
+  bool is_range_scan() const { return is_range_scan_; }
+  int next_visible(VisibleScanRow &row);
+  int materialize(VisibleScanRow &pos, blocksstable::ObDatumRow &row);
   const ObITableReadInfo *get_read_info() { return read_info_; }
   TO_STRING_KV(K_(is_range_scan), K_(row_has_been_gotten), KPC_(read_info),
                K_(private_row), K_(cur_range));
@@ -57,6 +71,7 @@ private:
   int fill_in_row_scn_(const int64_t row_scn, const ObMvccValueIterator *value_iter, blocksstable::ObDatumRow &new_row);
 
 private:
+  FilterSample samples_[MAX_FILTERS];
   bool is_range_scan_;
   // used when is_range_scan_ == false to stop get row from memtable directly
   bool row_has_been_gotten_;

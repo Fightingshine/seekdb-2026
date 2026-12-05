@@ -19,6 +19,7 @@
 #include "storage/access/ob_table_access_context.h"
 #include "storage/blocksstable/ob_datum_range.h"
 #include "storage/memtable/ob_memtable.h"
+#include "storage/memtable/ob_memtable_data.h"
 #include "storage/memtable/ob_memtable_read_row_util.h"
 #include "storage/memtable/ob_row_conflict_handler.h"
 #include "storage/memtable/mvcc/ob_mvcc_engine.h"
@@ -81,6 +82,7 @@ int ObMemtableSingleRowReader::init_a_new_range(const ObDatumRange &new_range_to
   ObMemtableKey* end_key = NULL;
   const ObColDescIArray *out_cols = nullptr;
 
+  for (auto &sample : samples_) { sample = FilterSample(); }
   is_range_scan_ = true;
   if (OB_ISNULL(memtable_)) {
     ret = OB_ERR_UNEXPECTED;
@@ -264,6 +266,41 @@ int ObMemtableSingleRowReader::get_next_value_iter_(const ObMemtableKey *&key, O
     }
   }
   return ret;
+}
+
+int ObMemtableSingleRowReader::next_visible(VisibleScanRow &row)
+{
+  int ret = OB_SUCCESS;
+  row.head_ = nullptr;
+  while (OB_SUCC(ret) && row.head_ == nullptr) {
+    const ObMemtableKey *key = nullptr;
+    ObMvccValueIterator *cursor = nullptr;
+    if (OB_FAIL(get_next_value_iter_(key, cursor))) {
+    } else {
+      const void *node = nullptr;
+      cursor->save_position(row.cursor_);
+      if (OB_FAIL(cursor->get_next_node(node))) {
+        if (ret == OB_ITER_END) {
+          ret = OB_SUCCESS; // only lock/aborted nodes
+        }
+      } else {
+        const auto *head = reinterpret_cast<const ObMemtableDataHeader *>(
+            static_cast<const ObMvccTransNode *>(node)->buf_);
+        if (head->dml_flag_ != ObDmlFlag::DF_DELETE) {
+          row.key_ = key->get_rowkey();
+          row.head_ = head;
+        }
+      }
+    }
+  }
+  return ret;
+}
+
+int ObMemtableSingleRowReader::materialize(VisibleScanRow &pos, ObDatumRow &row)
+{
+  int64_t scn = 0;
+  row.scan_index_ = 0;
+  return ObReadRow::iterate_row(*read_info_, *pos.key_, pos.cursor_, row, bitmap_, scn);
 }
 
 int ObMemtableSingleRowReader::fill_in_next_row_by_value_iter_(const ObMemtableKey *key,

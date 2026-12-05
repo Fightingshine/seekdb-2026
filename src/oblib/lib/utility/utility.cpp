@@ -31,7 +31,6 @@
 // Android uses Bionic, no glibc headers
 #elif defined(__linux__)
 #include <gnu/libc-version.h>
-#include <sched.h>
 #include <errno.h>
 #include <limits.h>
 #endif
@@ -186,7 +185,7 @@ void set_default_cgroup_mount(const char *mount_point, CgroupMountInfo &mount_in
   mount_info.match_score_ = mount_info.valid_ ? 0 : -1;
 }
 
-bool read_cgroup_paths(const char *cgroup_path, const char *controller,
+bool read_cgroup_paths(const char *cgroup_path,
                        char *cgroup_v1_path,
                        const int64_t cgroup_v1_path_size,
                        char *cgroup_v2_path,
@@ -211,7 +210,7 @@ bool read_cgroup_paths(const char *cgroup_path, const char *controller,
           found_path = copy_path(
               group_path, cgroup_v2_path, cgroup_v2_path_size) || found_path;
         } else if ('/' == group_path[0] &&
-                   controller_list_contains(controllers, controller)) {
+                   controller_list_contains(controllers, "memory")) {
           found_path = copy_path(
               group_path, cgroup_v1_path, cgroup_v1_path_size) || found_path;
         }
@@ -222,7 +221,7 @@ bool read_cgroup_paths(const char *cgroup_path, const char *controller,
   return found_path;
 }
 
-void find_cgroup_mounts(const char *mountinfo_path, const char *controller,
+void find_cgroup_mounts(const char *mountinfo_path,
                         const char *cgroup_v1_path,
                         const char *cgroup_v2_path,
                         CgroupMountInfo &cgroup_v1_mount,
@@ -259,7 +258,7 @@ void find_cgroup_mounts(const char *mountinfo_path, const char *controller,
                 root, mount_point, cgroup_v2_path, cgroup_v2_mount);
           } else if ('\0' != cgroup_v1_path[0] &&
                      0 == strcmp(file_system_type, "cgroup") &&
-                     controller_list_contains(super_options, controller)) {
+                     controller_list_contains(super_options, "memory")) {
             (void)init_cgroup_mount(
                 root, mount_point, cgroup_v1_path, cgroup_v1_mount);
           }
@@ -326,11 +325,10 @@ bool read_cgroup_memory_limit(const char *path, int64_t &limit)
   return found;
 }
 
-template <typename ReadLimit>
 void update_cgroup_hierarchy_limit(const CgroupMountInfo &mount_info,
                                    const char *group_path,
                                    const char *limit_file,
-                                   int64_t &minimum_limit, ReadLimit read_limit)
+                                   int64_t &minimum_limit)
 {
   char current_path[PATH_MAX] = {0};
   if (get_mounted_cgroup_path(
@@ -345,7 +343,7 @@ void update_cgroup_hierarchy_limit(const CgroupMountInfo &mount_info,
                      mount_info.mount_point_, current_path, limit_file);
       int64_t current_limit = 0;
       if (path_length > 0 && path_length < static_cast<int>(sizeof(limit_path)) &&
-          read_limit(limit_path, current_limit) &&
+          read_cgroup_memory_limit(limit_path, current_limit) &&
           current_limit < minimum_limit) {
         minimum_limit = current_limit;
       }
@@ -361,34 +359,6 @@ void update_cgroup_hierarchy_limit(const CgroupMountInfo &mount_info,
     }
   }
 }
-// The v1 quota and period occupy separate files in the same directory.
-// Use whole schedulable workers, keeping one worker for a sub-CPU quota.
-bool read_cpu_quota(const char *path, int64_t &limit)
-{
-  int64_t quota = 0;
-  int64_t period = 0;
-  FILE *file = fopen(path, "r");
-  if (nullptr == file) { return false; }
-  const bool unified = strcmp(strrchr(path, '/') + 1, "cpu.max") == 0;
-  if (unified) {
-    if (fscanf(file, "%" SCNd64 " %" SCNd64, &quota, &period) != 2) { quota = 0; }
-  } else if (fscanf(file, "%" SCNd64, &quota) == 1 && quota > 0) {
-    char period_path[PATH_MAX];
-    int n = snprintf(period_path, sizeof(period_path), "%.*s/cpu.cfs_period_us",
-                     static_cast<int>(strrchr(path, '/') - path), path);
-    if (n > 0 && n < static_cast<int>(sizeof(period_path))) {
-      FILE *period_file = fopen(period_path, "r");
-      if (nullptr != period_file) {
-        if (fscanf(period_file, "%" SCNd64, &period) != 1) { period = 0; }
-        fclose(period_file);
-      }
-    }
-  }
-  fclose(file);
-  if (quota <= 0 || period <= 0) { return false; }
-  limit = std::max<int64_t>(1, quota / period);
-  return true;
-}
 } // namespace
 #endif
 
@@ -400,12 +370,12 @@ int64_t get_cgroup_memory_limit(
   if (nullptr != proc_cgroup_path && nullptr != proc_mountinfo_path) {
     char cgroup_v1_path[PATH_MAX] = {0};
     char cgroup_v2_path[PATH_MAX] = {0};
-    if (read_cgroup_paths(proc_cgroup_path, "memory",
+    if (read_cgroup_paths(proc_cgroup_path,
                           cgroup_v1_path, sizeof(cgroup_v1_path),
                           cgroup_v2_path, sizeof(cgroup_v2_path))) {
       CgroupMountInfo cgroup_v1_mount;
       CgroupMountInfo cgroup_v2_mount;
-      find_cgroup_mounts(proc_mountinfo_path, "memory",
+      find_cgroup_mounts(proc_mountinfo_path,
                          cgroup_v1_path, cgroup_v2_path,
                          cgroup_v1_mount, cgroup_v2_mount);
       if ('\0' != cgroup_v2_path[0]) {
@@ -414,7 +384,7 @@ int64_t get_cgroup_memory_limit(
         }
         minimum_limit = INT64_MAX;
         update_cgroup_hierarchy_limit(
-            cgroup_v2_mount, cgroup_v2_path, "memory.max", minimum_limit, read_cgroup_memory_limit);
+            cgroup_v2_mount, cgroup_v2_path, "memory.max", minimum_limit);
       }
       if ('\0' != cgroup_v1_path[0]) {
         if (!cgroup_v1_mount.valid_) {
@@ -425,7 +395,7 @@ int64_t get_cgroup_memory_limit(
         }
         update_cgroup_hierarchy_limit(
             cgroup_v1_mount, cgroup_v1_path,
-            "memory.limit_in_bytes", minimum_limit, read_cgroup_memory_limit);
+            "memory.limit_in_bytes", minimum_limit);
       }
       if (INT64_MAX == minimum_limit) {
         minimum_limit = 0;
@@ -443,43 +413,6 @@ int64_t get_cgroup_memory_limit(
   return 0;
 }
 #endif
-
-int64_t get_effective_cpu_count()
-{
-  int64_t count = std::max<int64_t>(1, get_cpu_num());
-#if defined(__linux__) && !defined(__ANDROID__)
-  // Use the process leader's affinity even if initialization occurs on
-  // a worker with a narrower, thread-local CPU binding.
-  cpu_set_t affinity;
-  if (sched_getaffinity(getpid(), sizeof(affinity), &affinity) == 0) {
-    count = std::min<int64_t>(count, CPU_COUNT(&affinity));
-  } else if (errno == EINVAL) {
-    // Linux can use a kernel mask larger than the fixed glibc cpu_set_t.
-    size_t bytes = CPU_ALLOC_SIZE(std::max<long>(sysconf(_SC_NPROCESSORS_CONF), CPU_SETSIZE * 2));
-    cpu_set_t *mask = static_cast<cpu_set_t *>(ob_malloc(bytes, "CpuAffinity"));
-    if (nullptr != mask) {
-      if (sched_getaffinity(getpid(), bytes, mask) == 0) {
-        count = std::min<int64_t>(count, CPU_COUNT_S(bytes, mask));
-      }
-      ob_free(mask);
-    }
-  }
-  char legacy[PATH_MAX] = {};
-  char unified[PATH_MAX] = {};
-  if (read_cgroup_paths("/proc/self/cgroup", "cpu", legacy, sizeof(legacy), unified, sizeof(unified))) {
-    CgroupMountInfo v1;
-    CgroupMountInfo v2;
-    find_cgroup_mounts("/proc/self/mountinfo", "cpu", legacy, unified, v1, v2);
-    if (*legacy && v1.valid_) {
-      update_cgroup_hierarchy_limit(v1, legacy, "cpu.cfs_quota_us", count, read_cpu_quota);
-    }
-    if (*unified && v2.valid_) {
-      update_cgroup_hierarchy_limit(v2, unified, "cpu.max", count, read_cpu_quota);
-    }
-  }
-#endif
-  return std::max<int64_t>(1, count);
-}
 
 int64_t get_effective_memory_size()
 {

@@ -23,8 +23,6 @@ namespace oceanbase
 namespace storage
 {
 
-namespace
-{
 // Each posting list owns one leaf. Interior nodes only carry the winning
 // index and whether that id is unique within the subtree.
 class PostingMergeTree final : public ObSRMergeHeap
@@ -33,7 +31,8 @@ class PostingMergeTree final : public ObSRMergeHeap
   {
     ObSRMergeItem item_;
     uint64_t prefix_ = 0;
-    TO_STRING_KV(K_(item), K_(prefix));
+    uint64_t suffix_ = 0;
+    TO_STRING_KV(K_(item), K_(prefix), K_(suffix));
   };
   struct Winner
   {
@@ -43,7 +42,7 @@ class PostingMergeTree final : public ObSRMergeHeap
   };
 public:
   PostingMergeTree(const ObFixedArray<const ObDatum *, ObIAllocator> &ids, bool numeric)
-    : ids_(ids), numeric_(numeric), leaves_(1), active_(0) {}
+    : ids_(ids), numeric_(numeric), leaves_(1), active_(0), deferred_(-1) {}
   ObRowMergerType type() override { return ObRowMergerType::LOSER_TREE; }
   int init(int64_t capacity, int64_t count, ObIAllocator &alloc) override
   {
@@ -62,8 +61,8 @@ public:
   }
   bool is_inited() const override { return tree_.count() > 0; }
   int open(int64_t count) override { return count == heads_.count() ? OB_SUCCESS : OB_INVALID_ARGUMENT; }
-  void reset() override { heads_.reset(); tree_.reset(); active_ = 0; leaves_ = 1; }
-  void reuse() override { std::fill_n(tree_.get_data(), tree_.count(), Winner{}); active_ = 0; }
+  void reset() override { heads_.reset(); tree_.reset(); active_ = 0; leaves_ = 1; deferred_ = -1; }
+  void reuse() override { std::fill_n(tree_.get_data(), tree_.count(), Winner{}); active_ = 0; deferred_ = -1; }
   int count() const override { return active_; }
   bool empty() const override { return active_ == 0; }
   bool is_unique_champion() const override { return tree_.get_data()[1].unique_; }
@@ -72,6 +71,17 @@ public:
     if (empty()) { return OB_EMPTY_RESULT; }
     item = &heads_.get_data()[tree_.get_data()[1].idx_].item_;
     return OB_SUCCESS;
+  }
+  // If only the champion advances in the next round, replace its leaf in
+  // one traversal. A list that ends instead removes its existing leaf.
+  void defer_unique(int64_t idx) { deferred_ = idx; }
+  void exhaust(int64_t idx)
+  {
+    if (idx == deferred_) {
+      update(idx, false);
+      --active_;
+      deferred_ = -1;
+    }
   }
   int pop() override
   {
@@ -83,32 +93,49 @@ public:
   int push(const ObSRMergeItem &item) override
   {
     const int64_t idx = item.iter_idx_;
-    if (OB_UNLIKELY(idx < 0 || idx >= heads_.count() || tree_.get_data()[leaves_ + idx].idx_ >= 0)) {
+    if (OB_UNLIKELY(idx < 0 || idx >= heads_.count() || (idx != deferred_ && tree_.get_data()[leaves_ + idx].idx_ >= 0))) {
       return OB_ERR_UNEXPECTED;
     }
     const ObDatum &id = *ids_.get_data()[idx];
     Head &head = heads_.get_data()[idx];
     head.item_ = item;
     head.prefix_ = 0;
+    head.suffix_ = 0;
     if (!id.is_null()) {
       if (numeric_) {
         head.prefix_ = id.get_uint64();
       } else {
-        const auto n = std::min<size_t>(sizeof(head.prefix_), id.len_);
-        if (n > 0) { MEMCPY(&head.prefix_, id.ptr_, n); }
-#if __BYTE_ORDER__ == __ORDER_LITTLE_ENDIAN__
-        head.prefix_ = __builtin_bswap64(head.prefix_);
-#endif
+        head.prefix_ = load_prefix(id.ptr_, id.len_);
+        if (id.len_ > sizeof(uint64_t)) {
+          head.suffix_ = load_prefix(id.ptr_ + sizeof(uint64_t), id.len_ - sizeof(uint64_t));
+        }
       }
     }
     update(idx, true);
-    ++active_;
+    if (idx == deferred_) {
+      deferred_ = -1;
+    } else {
+      ++active_;
+    }
     return OB_SUCCESS;
   }
   int push_top(const ObSRMergeItem &item) override { return push(item); }
   int rebuild() override { return OB_SUCCESS; }
 
 private:
+  static uint64_t load_prefix(const char *ptr, uint32_t len)
+  {
+    uint64_t word = 0;
+    if (len >= sizeof(word)) {
+      MEMCPY(&word, ptr, sizeof(word));
+    } else if (len > 0) {
+      MEMCPY(&word, ptr, len);
+    }
+#if __BYTE_ORDER__ == __ORDER_LITTLE_ENDIAN__
+    word = __builtin_bswap64(word);
+#endif
+    return word;
+  }
   int compare(int left, int right) const
   {
     const ObDatum &a = *ids_.get_data()[left];
@@ -120,8 +147,10 @@ private:
       cmp = static_cast<int>(b.is_null()) - static_cast<int>(a.is_null());
     } else if (x != y) {
       cmp = x < y ? -1 : 1;
+    } else if (heads_.get_data()[left].suffix_ != heads_.get_data()[right].suffix_) {
+      cmp = heads_.get_data()[left].suffix_ < heads_.get_data()[right].suffix_ ? -1 : 1;
     } else if (!numeric_) {
-      constexpr uint32_t prefix_size = sizeof(uint64_t);
+      constexpr uint32_t prefix_size = 2 * sizeof(uint64_t);
       const uint32_t n = std::min<uint32_t>(a.len_, b.len_);
       if (n > prefix_size) {
         cmp = MEMCMP(a.ptr_ + prefix_size, b.ptr_ + prefix_size, n - prefix_size);
@@ -156,8 +185,8 @@ private:
   const bool numeric_;
   int leaves_;
   int active_;
+  int deferred_;
 };
-} // namespace
 
 ObSRMergeCmp::ObSRMergeCmp()
   : cmp_func_(nullptr),
@@ -217,12 +246,14 @@ ObSRDaaTIterImpl::ObSRDaaTIterImpl()
     dim_iters_(nullptr),
     merge_cmp_(),
     merge_heap_(nullptr),
+    posting_tree_(nullptr),
     relevance_collector_(nullptr),
     iter_domain_ids_(),
     buffered_domain_ids_(),
     buffered_relevances_(),
     next_round_iter_idxes_(),
     next_round_cnt_(0),
+    filter_nonzero_score_(false),
     set_datum_func_(nullptr)
 {
 }
@@ -243,6 +274,11 @@ int ObSRDaaTIterImpl::init(
     iter_param_ = &iter_param;
     dim_iters_ = &dim_iters;
     relevance_collector_ = &relevance_collector;
+    const ObExpr *filter = iter_param.filter_expr_;
+    filter_nonzero_score_ = iter_param.eval_ctx_->is_vectorized() && filter != nullptr
+        && filter->type_ == T_OP_BOOL && filter->arg_cnt_ == 1
+        && iter_param.relevance_proj_expr_ != nullptr && filter->args_[0] == iter_param.relevance_proj_expr_
+        && iter_param.relevance_proj_expr_->datum_meta_.type_ == ObDoubleType;
     const int64_t max_batch_size = OB_MAX(iter_param_->eval_ctx_->max_batch_size_, iter_param_->max_batch_size_);
     if (iter_param_->id_proj_expr_->datum_meta_.type_ == common::ObUInt64Type) {
       set_datum_func_ = ObISparseRetrievalMergeIter::set_datum_int;
@@ -287,6 +323,7 @@ void ObSRDaaTIterImpl::reset()
   if (OB_NOT_NULL(merge_heap_)) {
     merge_heap_->~ObSRMergeHeap();
     merge_heap_ = nullptr;
+    posting_tree_ = nullptr;
   }
   if (OB_NOT_NULL(relevance_collector_)) {
     relevance_collector_->reset();
@@ -400,14 +437,37 @@ int ObSRDaaTIterImpl::do_one_merge_round(int64_t &count)
   bool need_project = true;
   double relevance = 0.0;
   const ObDatum *id_datum = nullptr;
-  if (OB_FAIL(fill_merge_heap())) {
+  if (dim_iters_->count() == 1) {
+    // One sorted posting list has no competing head. Keep match and score
+    // evaluation identical, including boolean queries and field boosts.
+    double score = 0.0;
+    if (OB_FAIL(dim_iters_->get_data()[0]->next_posting(id_datum, score))) {
+    } else {
+      if (iter_param_->dim_weights_ != nullptr) {
+        score = score * iter_param_->field_boost_ * iter_param_->dim_weights_->get_data()[0];
+      }
+      if (OB_FAIL(relevance_collector_->collect_one_dim(0, score))) {
+      } else if (OB_FAIL(relevance_collector_->get_result(relevance, need_project))) {
+      } else if (need_project) {
+        ret = process_collected_row(*id_datum, relevance);
+      }
+    }
+  } else if (OB_FAIL(fill_merge_heap())) {
     if (OB_UNLIKELY(OB_ITER_END != ret)) {
     }
-  } else if (OB_FAIL(collect_dims_by_id(id_datum, relevance, need_project))) {
-  } else if (need_project && iter_param_->need_filter() && OB_FAIL(filter_on_demand(count, relevance, need_project))) {
-  } else if (need_project && OB_FAIL(cache_result(count, *id_datum, relevance))) {
-    if (OB_ITER_END != ret) {
+  } else if (OB_FAIL(collect_dims_by_id(id_datum, relevance, need_project, true))) {
+  }
+  if (OB_SUCC(ret) && need_project && iter_param_->need_filter()) {
+    if (filter_nonzero_score_) {
+      // A collected relevance is a non-null double. BOOL(double) uses an
+      // exact comparison with zero, including for negative and NaN values.
+      need_project = relevance != 0.0;
+    } else {
+      ret = filter_on_demand(count, relevance, need_project);
     }
+  }
+  if (OB_SUCC(ret) && need_project) {
+    ret = cache_result(count, *id_datum, relevance);
   }
   return ret;
 }
@@ -417,21 +477,22 @@ int ObSRDaaTIterImpl::fill_merge_heap()
   int ret = OB_SUCCESS;
   ObSRMergeItem item;
   for (int64_t i = 0; OB_SUCC(ret) && i < next_round_cnt_; ++i) {
-    const int64_t iter_idx = next_round_iter_idxes_[i];
+    const int64_t iter_idx = next_round_iter_idxes_.get_data()[i];
     ObISRDaaTDimIter *dim_iter = nullptr;
-    if (OB_ISNULL(dim_iter = dim_iters_->at(iter_idx))) {
+    if (OB_ISNULL(dim_iter = dim_iters_->get_data()[iter_idx])) {
       ret = OB_ERR_UNEXPECTED;
-    } else if (OB_FAIL(dim_iter->get_next_row())) {
+    } else if (OB_FAIL(dim_iter->next_posting(iter_domain_ids_.get_data()[iter_idx], item.relevance_))) {
       if (OB_UNLIKELY(OB_ITER_END != ret)) {
         LOG_WARN("fail to try load next batch dimension data", K(ret));\
       } else {
+        if (posting_tree_ != nullptr) {
+          posting_tree_->exhaust(iter_idx);
+        }
         ret = OB_SUCCESS;
       }
-    } else if (OB_FAIL(dim_iter->get_curr_score(item.relevance_))) {
     } else if (OB_NOT_NULL(iter_param_->dim_weights_) && FALSE_IT(item.relevance_ = item.relevance_ * iter_param_->field_boost_ * iter_param_->dim_weights_->at(iter_idx))) {
-    } else if (OB_FAIL(dim_iter->get_curr_id(iter_domain_ids_[iter_idx]))) {
     } else if (FALSE_IT(item.iter_idx_ = iter_idx)) {
-    } else if (OB_FAIL(merge_heap_->push(item))) {
+    } else if (OB_FAIL(posting_tree_ ? posting_tree_->push(item) : merge_heap_->push(item))) {
     } else {
       LOG_DEBUG("push item to merge heap", K(ret), K(i), K(iter_idx), K(next_round_cnt_), K(item), K(iter_domain_ids_[iter_idx]));
     }
@@ -447,7 +508,8 @@ int ObSRDaaTIterImpl::fill_merge_heap()
   return ret;
 }
 
-int ObSRDaaTIterImpl::collect_dims_by_id(const ObDatum *&id_datum, double &relevance, bool &got_valid_id)
+int ObSRDaaTIterImpl::collect_dims_by_id(const ObDatum *&id_datum, double &relevance,
+                                          bool &got_valid_id, bool defer_unique)
 {
   int ret = OB_SUCCESS;
 
@@ -457,21 +519,34 @@ int ObSRDaaTIterImpl::collect_dims_by_id(const ObDatum *&id_datum, double &relev
   relevance = 0.0;
   got_valid_id = false;
 
-  while (OB_SUCC(ret) && !merge_heap_->empty() && !curr_doc_end) {
-    if (merge_heap_->is_unique_champion()) {
-      curr_doc_end = true;
+  // The compact tree is final: instantiating this loop for its concrete
+  // type keeps all top/pop and equal-id checks in the same call frame.
+  auto collect = [&](auto *heap) {
+    while (OB_SUCC(ret) && !heap->empty() && !curr_doc_end) {
+      curr_doc_end = heap->is_unique_champion();
+      if (OB_FAIL(heap->top(top_item))) {
+      } else if (OB_FAIL(relevance_collector_->collect_one_dim(top_item->iter_idx_, top_item->relevance_))) {
+      } else {
+        iter_idx = top_item->iter_idx_;
+        if (defer_unique && posting_tree_ != nullptr && curr_doc_end && next_round_cnt_ == 0) {
+          posting_tree_->defer_unique(iter_idx);
+        } else {
+          ret = heap->pop();
+        }
+        if (OB_SUCC(ret)) {
+          next_round_iter_idxes_.get_data()[next_round_cnt_++] = iter_idx;
+        }
+      }
     }
-    if (OB_FAIL(merge_heap_->top(top_item))) {
-    } else if (OB_FAIL(relevance_collector_->collect_one_dim(top_item->iter_idx_, top_item->relevance_))) {
-    } else if (FALSE_IT(iter_idx = top_item->iter_idx_)) {
-    } else if (OB_FAIL(merge_heap_->pop())) {
-    } else {
-      next_round_iter_idxes_[next_round_cnt_++] = iter_idx;
-    }
+  };
+  if (posting_tree_ != nullptr) {
+    collect(posting_tree_);
+  } else {
+    collect(merge_heap_);
   }
 
   if (OB_SUCC(ret)) {
-    id_datum = iter_domain_ids_[iter_idx];
+    id_datum = iter_domain_ids_.get_data()[iter_idx];
     if (OB_ISNULL(id_datum)) {
       ret = OB_ERR_UNEXPECTED;
     } else if (OB_FAIL(relevance_collector_->get_result(relevance, got_valid_id))) {
@@ -537,8 +612,10 @@ int ObSRDaaTIterImpl::cache_result(int64_t &count, const ObDatum &id_datum, cons
   } else if (OB_UNLIKELY(count >= buffered_domain_ids_.count() || count >= buffered_relevances_.count())) {
     ret = OB_INVALID_ARGUMENT;
   } else {
-    buffered_domain_ids_[count].from_datum(id_datum);
-    buffered_relevances_[count] = relevance;
+    if (OB_FAIL(buffered_domain_ids_.get_data()[count].from_datum(id_datum))) {
+      return ret;
+    }
+    buffered_relevances_.get_data()[count] = relevance;
     ++count;
     ++output_row_cnt_;
     if (limit_param->is_valid() && output_row_cnt_ >= limit) {
@@ -556,11 +633,23 @@ int ObSRDaaTIterImpl::project_results(const int64_t count)
   ObEvalCtx *eval_ctx = iter_param_->eval_ctx_;
   ObEvalCtx::BatchInfoScopeGuard guard(*eval_ctx);
 
+  if (filter_nonzero_score_) {
+    // The parent may refer to the same expression. Its next evaluation
+    // must use the scores projected in this batch.
+    iter_param_->filter_expr_->get_eval_info(*eval_ctx).clear_evaluated_flag();
+  }
   if (eval_ctx->is_vectorized()) {
     ObDatum *ids = id_proj_expr->locate_datums_for_update(*eval_ctx, id_proj_expr->is_batch_result() ? count : 1);
     const int64_t id_mask = id_proj_expr->is_batch_result() ? -1 : 0;
-    for (int64_t i = 0; i < count; ++i) {
-      set_datum_func_(ids[i & id_mask], buffered_domain_ids_[i]);
+    const ObDocIdExt *domain_ids = buffered_domain_ids_.get_data();
+    if (set_datum_func_ == ObISparseRetrievalMergeIter::set_datum_int) {
+      for (int64_t i = 0; i < count; ++i) {
+        set_datum_int(ids[i & id_mask], domain_ids[i]);
+      }
+    } else {
+      for (int64_t i = 0; i < count; ++i) {
+        set_datum_shallow(ids[i & id_mask], domain_ids[i]);
+      }
     }
     id_proj_expr->get_evaluated_flags(*eval_ctx).set_all(count);
     id_proj_expr->set_evaluated_projected(*eval_ctx);
@@ -568,7 +657,7 @@ int ObSRDaaTIterImpl::project_results(const int64_t count)
       const bool batch = relevance_proj_expr->is_batch_result();
       ObDatum *scores = relevance_proj_expr->locate_datums_for_update(*eval_ctx, batch ? count : 1);
       for (int64_t i = 0; i < count; ++i) {
-        scores[batch ? i : 0].set_double(buffered_relevances_[i]);
+        scores[batch ? i : 0].set_double(buffered_relevances_.get_data()[i]);
       }
       relevance_proj_expr->get_evaluated_flags(*eval_ctx).set_all(count);
       relevance_proj_expr->set_evaluated_projected(*eval_ctx);
@@ -595,8 +684,10 @@ int ObSRDaaTIterImpl::init_merge_heap(const int64_t count)
   const auto &id_meta = iter_param_->id_proj_expr_->datum_meta_;
   const bool numeric = id_meta.type_ == ObUInt64Type;
   if (numeric || (id_meta.type_ == ObVarcharType && id_meta.cs_type_ == CS_TYPE_BINARY)) {
-    if (OB_ISNULL(merge_heap_ = OB_NEWx(PostingMergeTree, iter_allocator_, iter_domain_ids_, numeric))) {
+    if (OB_ISNULL(posting_tree_ = OB_NEWx(PostingMergeTree, iter_allocator_, iter_domain_ids_, numeric))) {
       ret = OB_ALLOCATE_MEMORY_FAILED;
+    } else {
+      merge_heap_ = posting_tree_;
     }
   } else if (count <= ObSRSimpleMerger::USE_SIMPLE_MERGER_MAX_TABLE_CNT) {
     if (OB_ISNULL(simple_merge = OB_NEWx(ObSRSimpleMerger, iter_allocator_, merge_cmp_))) {

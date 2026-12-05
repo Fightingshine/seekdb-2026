@@ -78,6 +78,7 @@ public:
   virtual int advance_to(const ObDatum &id_datum) override;
   virtual int update_scan_param(const ObString &token, common::ObArenaAllocator &allocator);
 public:
+  bool need_calc_relevance() const { return inv_idx_agg_iter_ != nullptr; }
   sql::ObBitVector *get_skip() { return skip_; }
   int get_token_doc_cnt(int64_t &token_doc_cnt) const;
   double get_max_token_relevance() const { return max_token_relevance_; }
@@ -91,7 +92,6 @@ private:
   int batch_eval_relevance_expr(const int64_t count);
   int estimate_token_doc_cnt();
   inline bool need_inv_idx_agg() { return inv_idx_agg_iter_ != nullptr; }
-  inline bool need_calc_relevance() { return inv_idx_agg_iter_ != nullptr; }
 public:
   static const int64_t INV_IDX_ROWKEY_COL_CNT = 2;
 private:
@@ -129,6 +129,7 @@ public:
   void reset();
   virtual int get_next_row() override;
   virtual int get_next_batch(const int64_t capacity, int64_t &count) override;
+  int next_posting(const ObDatum *&id, double &score) override;
   virtual int advance_to(const ObDatum &id_datum) override;
   virtual int get_curr_score(double &score) const override;
   virtual int get_curr_id(const ObDatum *&id_datum) const override;

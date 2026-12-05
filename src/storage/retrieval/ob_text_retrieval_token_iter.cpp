@@ -78,13 +78,16 @@ int ObTextRetrievalTokenIter::init(const ObTextRetrievalScanIterParam &iter_para
   } else if (OB_ISNULL(inv_scan_doc_length_col_)) {
     ret = OB_ERR_UNEXPECTED;
   } else if (OB_FAIL(init_calc_exprs_in_relevance_expr())) {
-  } else if (OB_ISNULL(skip_ = sql::to_bit_vector(
-                           allocator_->alloc(sql::ObBitVector::memory_size(max_batch_size_))))) {
-    ret = OB_ALLOCATE_MEMORY_FAILED;
-  } else {
-    skip_->init(max_batch_size_);
   }
-  is_inited_ = true;
+  if (OB_SUCC(ret) && relevance_expr_ != nullptr) {
+    if (OB_ISNULL(skip_ = sql::to_bit_vector(
+                           allocator_->alloc(sql::ObBitVector::memory_size(max_batch_size_))))) {
+      ret = OB_ALLOCATE_MEMORY_FAILED;
+    } else {
+      skip_->init(max_batch_size_);
+    }
+  }
+  is_inited_ = OB_SUCC(ret);
   return ret;
 }
 
@@ -492,14 +495,32 @@ int ObTextRetrievalDaaTTokenIter::get_next_row() {
   return ret;
 }
 
+int ObTextRetrievalDaaTTokenIter::next_posting(const ObDatum *&id, double &score)
+{
+  int ret = OB_SUCCESS;
+  if (cur_idx_ + 1 < count_) {
+    ++cur_idx_;
+  } else {
+    ret = get_next_row();
+  }
+  if (OB_SUCC(ret)) {
+    id = &doc_id_.get_data()[cur_idx_].get_datum();
+    score = relevance_expr_ != nullptr ? relevance_.get_data()[cur_idx_] : 0.0;
+  }
+  return ret;
+}
+
 int ObTextRetrievalDaaTTokenIter::save_postings()
 {
   int ret = OB_SUCCESS;
-  const sql::ObBitVector &skip = *token_iter_->get_skip();
+  const sql::ObBitVector *skip = token_iter_->get_skip();
   if (OB_ISNULL(inv_scan_domain_id_col_)) {
     ret = OB_INVALID_ARGUMENT;
-  } else if (relevance_expr_ != nullptr && OB_FAIL(relevance_expr_->eval_batch(*eval_ctx_, skip, count_))) {
+  } else if (relevance_expr_ != nullptr && !token_iter_->need_calc_relevance()
+             && skip != nullptr && OB_FAIL(relevance_expr_->eval_batch(*eval_ctx_, *skip, count_))) {
   } else {
+    // get_next_row/get_next_batch has already evaluated the score and the
+    // inverted scan owns the frame until we fetch the next postings list.
     cur_idx_ = 0;
     const ObDatumVector ids = inv_scan_domain_id_col_->locate_expr_datumvector(*eval_ctx_);
     ObDatumVector scores;
@@ -508,7 +529,7 @@ int ObTextRetrievalDaaTTokenIter::save_postings()
     }
     ObDocIdExt *dst_ids = doc_id_.get_data();
     double *dst_scores = relevance_.get_data();
-    if (skip.accumulate_bit_cnt(count_) == 0) {
+    if (skip == nullptr || skip->is_all_false(count_)) {
       const ObDatum *id = ids.datums_;
       const ObDatum *score = scores.datums_;
       for (int64_t i = 0; OB_SUCC(ret) && i < count_; ++i) {
@@ -521,7 +542,7 @@ int ObTextRetrievalDaaTTokenIter::save_postings()
       }
     } else {
       for (int64_t i = 0; OB_SUCC(ret) && i < count_; ++i) {
-        if (!skip.at(i)) {
+        if (!skip->at(i)) {
           if (scores.datums_ != nullptr) { dst_scores[i] = scores.at(i)->get_double(); }
           ret = dst_ids[i].from_datum(*ids.at(i));
         }

@@ -27,6 +27,8 @@ namespace oceanbase
 namespace storage
 {
 
+class PostingMergeTree;
+
 struct ObSRMergeItem
 {
   ObSRMergeItem() : relevance_(0.0), iter_idx_(-1), equal_with_next_(false) {}
@@ -88,7 +90,7 @@ protected:
   virtual int pre_process();
   virtual int do_one_merge_round(int64_t &count);
   virtual int fill_merge_heap();
-  virtual int collect_dims_by_id(const ObDatum *&id_datum, double &relevance, bool &got_valid_id);
+  int collect_dims_by_id(const ObDatum *&id_datum, double &relevance, bool &got_valid_id, bool defer_unique = false);
   virtual int process_collected_row(const ObDatum &id_datum, const double relevance);
   virtual int filter_on_demand(const int64_t count, const double relevance, bool &need_project);
   virtual int cache_result(int64_t &count, const ObDatum &id_datum, const double relevance);
@@ -100,12 +102,14 @@ protected:
   ObIArray<ObISRDaaTDimIter *> *dim_iters_;
   ObSRMergeCmp merge_cmp_;
   ObSRMergeHeap *merge_heap_;
+  PostingMergeTree *posting_tree_;
   ObSRDaaTRelevanceCollector *relevance_collector_;
   ObFixedArray<const ObDatum *, ObIAllocator> iter_domain_ids_; // record every dim iter's output domain id, one (ObDatum *) for one dim iter
   ObFixedArray<ObDocIdExt, ObIAllocator> buffered_domain_ids_; // cache for output
   ObFixedArray<double, ObIAllocator> buffered_relevances_;
   ObFixedArray<int64_t, ObIAllocator> next_round_iter_idxes_;
   int64_t next_round_cnt_;
+  bool filter_nonzero_score_;
   void (*set_datum_func_)(ObDatum &, const ObDocIdExt &);
 private:
   DISALLOW_COPY_AND_ASSIGN(ObSRDaaTIterImpl);

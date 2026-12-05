@@ -63,6 +63,7 @@ public:
       const ObColClusterInfoMask &info_mask);
   void reset();
   int read_storage_datum(const int64_t column_idx, ObStorageDatum &datum);
+  int read_narrow_datum(int64_t column_idx, bool lob, ObStorageDatum &datum);
   int sequence_read_datum(const int64_t column_idx, ObStorageDatum &datum);
   OB_INLINE int64_t get_sparse_col_idx(const int64_t column_idx);
   OB_INLINE int64_t get_column_count() const { return column_cnt_; }
@@ -134,6 +135,9 @@ public:
       const int64_t row_len,
       const int64_t col_index,
       ObStorageDatum &datum);
+  int read_projected_columns(const char *row, int64_t len, const int32_t *indexes,
+                             const int32_t *slots, const bool *lob, int64_t count,
+                             ObStorageDatum *datums);
   int compare_meta_rowkey(
       const ObDatumRowkey &rhs,
       const blocksstable::ObStorageDatumUtils &datum_utils,

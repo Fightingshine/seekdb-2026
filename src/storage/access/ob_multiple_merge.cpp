@@ -20,6 +20,10 @@
 #include "ob_multiple_merge.h"
 #include "share/rc/ob_server_runtime.h"
 #include "ob_aggregated_store.h"
+#include "storage/memtable/ob_memtable_iterator.h"
+#include "storage/memtable/ob_memtable_data.h"
+#include "storage/memtable/ob_memtable_read_row_util.h"
+#include "storage/blocksstable/ob_row_reader.h"
 #include "query/engine/expr/ob_expr_lob_utils.h"
 #include "storage/tx/ob_tx_ctx.h"
 #include "storage/tx_storage/ob_ls_service.h"
@@ -579,6 +583,333 @@ int ObMultipleMerge::get_next_rows(int64_t &count, int64_t capacity)
  * capacity: max rows returned
  * return: OB_ITER_END -> finished flag
  */
+namespace
+{
+// The physical table handle pins the MVCC buffers until this call returns.
+// Keep only a small stripe in the SQL frame and leave complex table/column
+// representations to the regular projector.
+constexpr int64_t MEM_SCAN_STRIPE = 64;
+struct MemFilterRow : public memtable::VisibleScanRow
+{
+  static constexpr int MAX_VERSIONS = 8;
+  const memtable::ObMemtableDataHeader *versions_[MAX_VERSIONS]{};
+  memtable::ObMvccValueIterator remaining_;
+  int count_ = 0;
+  bool exhausted_ = false;
+
+  int read(int32_t column, ObRowReader &reader, ObStorageDatum &cell)
+  {
+    int ret = OB_SUCCESS;
+    cell.set_nop();
+    // Cache only the visible part of the update chain inspected so far.
+    // A long chain with a missing column is fused by the normal projector.
+    for (int j = 0; OB_SUCC(ret) && cell.is_nop() && j < MAX_VERSIONS; ++j) {
+      if (j == count_) {
+        if (exhausted_) { break; }
+        if (j == 0) { cursor_.save_position(remaining_); }
+        const void *node = nullptr;
+        if (OB_FAIL(remaining_.get_next_node(node))) {
+          if (ret == OB_ITER_END) {
+            exhausted_ = true;
+            ret = OB_SUCCESS;
+          }
+          break;
+        }
+        versions_[count_++] = reinterpret_cast<const memtable::ObMemtableDataHeader *>(
+            static_cast<const memtable::ObMvccTransNode *>(node)->buf_);
+      }
+      const auto *version = versions_[j];
+      if (OB_FAIL(reader.read_column(version->buf_, version->buf_len_, column, cell))) {
+      } else if (cell.is_nop()) {
+        // Match ObReadRow's stopping rule, including synthetic compact nodes.
+        const ObRowHeader *header = reinterpret_cast<const ObRowHeader *>(version->buf_);
+        if (version->dml_flag_ == ObDmlFlag::DF_INSERT ||
+            header->get_row_flag().is_insert() || header->get_row_flag().is_delete()) {
+          break;
+        }
+      }
+    }
+    return ret;
+  }
+};
+struct MemFilterStage
+{
+  static constexpr int64_t MAX_COLS = 4;
+  ObExpr *predicate_ = nullptr;
+  ObExpr *columns_[MAX_COLS]{};
+  int32_t stored_[MAX_COLS]{};
+  int64_t ncols_ = 0;
+  int priority_ = 0;
+  int index_ = 0;
+  bool reorder_safe_ = true;
+  double rank_ = 0;
+  int64_t evaluated_ = 0;
+  int64_t eliminated_ = 0;
+  int64_t missing_ = 0;
+  int64_t external_ = 0;
+
+  bool bind(ObExpr &expr, const ObTableAccessParam &param, int depth)
+  {
+    if (depth > 16) { return false; }
+    const auto &outputs = *param.output_exprs_;
+    const auto &ip = param.iter_param_;
+    for (int64_t j = 0; j < outputs.count(); ++j) {
+      if (outputs.at(j) == &expr) {
+        if (expr.arg_cnt_ != 0 || !expr.is_batch_result() || expr.obj_meta_.is_fixed_len_char_type()) {
+          return false;
+        }
+        for (int64_t k = 0; k < ncols_; ++k) {
+          if (columns_[k] == &expr) { return true; }
+        }
+        if (ncols_ == MAX_COLS) { return false; }
+        const auto *ri = ip.get_read_info();
+        const int32_t col = ip.out_cols_project_->at(j);
+        if (col < 0 || col >= ri->get_request_count()) { return false; }
+        columns_[ncols_] = &expr;
+        stored_[ncols_++] = ri->get_memtable_columns_index().at(col);
+        return true;
+      }
+    }
+    if (expr.is_const_expr()) {
+      // Defer computed constants (casts, errors and session dependent functions)
+      // to the normal evaluator in its original order.
+      return expr.eval_func_ == nullptr;
+    }
+    if (!IS_COMMON_COMPARISON_OP(expr.type_) && expr.type_ != T_OP_IS && expr.type_ != T_OP_IS_NOT
+        && expr.type_ != T_OP_BOOL && expr.type_ != T_OP_OR && expr.type_ != T_OP_AND
+        && expr.type_ != T_FUN_SYS_JSON_CONTAINS) { return false; }
+    if (expr.type_ == T_FUN_SYS_JSON_CONTAINS) {
+      // Native JSON columns avoid document coercions during predicate staging.
+      if (expr.arg_cnt_ != 2 || !expr.args_[0]->obj_meta_.is_json()
+          || !expr.args_[1]->is_static_const_) { return false; }
+      const ObExpr &candidate = *expr.args_[1];
+      if (candidate.eval_func_ != nullptr || candidate.datum_meta_.type_ != ObVarcharType) {
+        reorder_safe_ = false;
+      } else {
+        // Only move JSON_CONTAINS across other conjuncts when the document
+        // is typed JSON and the candidate literal cannot raise a parse error.
+        const auto &d = candidate.locate_expr_datum(param.get_op()->get_eval_ctx());
+        if (!d.is_null()) {
+          const char *v = d.ptr_;
+          reorder_safe_ &= d.len_ >= 2 && v[0] == '"' && v[d.len_ - 1] == '"';
+          for (uint32_t j = 1; reorder_safe_ && j + 1 < d.len_; ++j) {
+            reorder_safe_ &= static_cast<unsigned char>(v[j]) >= 0x20 &&
+                             static_cast<unsigned char>(v[j]) < 0x7f && v[j] != '"' && v[j] != '\\';
+          }
+        }
+      }
+      priority_ = MAX(priority_, 1);
+    } else if (IS_COMMON_COMPARISON_OP(expr.type_)) {
+      reorder_safe_ &= expr.arg_cnt_ == 2
+          && expr.args_[0]->datum_meta_.type_ == expr.args_[1]->datum_meta_.type_;
+    } else if (expr.type_ == T_OP_OR) {
+      priority_ = MAX(priority_, 2);
+    } else if ((expr.type_ == T_OP_IS || expr.type_ == T_OP_IS_NOT) && expr.arg_cnt_ > 0
+               && expr.args_[0]->obj_meta_.is_lob_storage()) {
+      priority_ = MAX(priority_, 3);
+    }
+    for (int64_t j = 0; j < expr.arg_cnt_; ++j) {
+      if (!bind(*expr.args_[j], param, depth + 1)) { return false; }
+    }
+    return true;
+  }
+
+  int apply(MemFilterRow *rows, int64_t count,
+            uint64_t &live, uint64_t &defer, ObPushdownOperator &op)
+  {
+    int ret = OB_SUCCESS;
+    ObEvalCtx &ctx = op.get_eval_ctx();
+    ObEvalCtx::BatchInfoScopeGuard scope(ctx);
+    scope.set_batch_size(count);
+    op.clear_evaluated_flag();
+    // A string storage datum can refer to its own short-value buffer.
+    // Keep the source cells alive for the entire eval_batch().
+    ObStorageDatum cells[MAX_COLS][MEM_SCAN_STRIPE];
+    uint64_t active = live & ~defer;
+    bool was_projected[MAX_COLS]{};
+    for (int64_t c = 0; c < ncols_; ++c) {
+      was_projected[c] = columns_[c]->get_eval_info(ctx).projected_;
+    }
+    ObRowReader reader;
+    for (int64_t c = 0; OB_SUCC(ret) && active != 0 && c < ncols_; ++c) {
+      ObExpr &expr = *columns_[c];
+      ObDatum *dst = expr.locate_datums_for_update(ctx, count);
+      for (uint64_t bits = active; OB_SUCC(ret) && bits != 0; bits &= bits - 1) {
+        const int64_t i = __builtin_ctzll(bits);
+        auto &row = rows[i];
+        auto &cell = cells[c][i];
+        if (stored_[c] < 0) {
+          cell.set_nop();
+        } else {
+          ret = row.read(stored_[c], reader, cell);
+        }
+        if (OB_SUCC(ret)) {
+          // An absent value may come from an older update, an ALTER default
+          // or a virtual column. Out-row locators need the storage LOB reader.
+          const bool lob = !cell.is_null() && !cell.is_nop() && expr.obj_meta_.is_lob_storage();
+          if (cell.is_nop() || (lob && (!expr.obj_meta_.has_lob_header()
+              || cell.len_ < sizeof(ObLobCommon)
+              || !reinterpret_cast<const ObLobCommon *>(cell.ptr_)->in_row_))) {
+            if (cell.is_nop()) { ++missing_; } else { ++external_; }
+            defer |= uint64_t(1) << i;
+          } else {
+            ret = dst[i].from_storage_datum(cell, expr.obj_datum_map_);
+          }
+        }
+      }
+      expr.get_eval_info(ctx).projected_ = true;
+      active &= ~defer;
+    }
+    evaluated_ += __builtin_popcountll(active);
+    uint64_t skip = ~active;
+    if (OB_SUCC(ret) && active != 0 && OB_SUCC(predicate_->eval_batch(ctx, *to_bit_vector(&skip), count))) {
+      ObDatum *values = predicate_->locate_batch_datums(ctx);
+      for (uint64_t bits = active; bits != 0; bits &= bits - 1) {
+        const int64_t i = __builtin_ctzll(bits);
+        if (is_row_filtered(values[predicate_->is_batch_result() ? i : 0])) {
+          live &= ~(uint64_t(1) << i);
+          ++eliminated_;
+        }
+      }
+    }
+    op.clear_evaluated_flag();
+    for (int64_t c = 0; c < ncols_; ++c) {
+      columns_[c]->get_eval_info(ctx).projected_ = was_projected[c];
+    }
+    return ret;
+  }
+};
+} // namespace
+
+int ObMultipleMerge::try_memtable_rows(ObVectorStore &store, int64_t capacity, bool &handled)
+{
+  int ret = OB_SUCCESS;
+  handled = false;
+  const auto &ip = access_param_->iter_param_;
+  auto *filters = access_param_->op_filters_;
+  constexpr int64_t MAX_STAGES = memtable::ObMemtableSingleRowReader::MAX_FILTERS;
+  if (get_type() != ObQRIterType::T_SINGLE_SCAN || !read_memtable_only_ || iters_.count() != 1
+      || !tables_.at(0)->is_data_memtable() || ip.is_multi_version_minor_merge_ || ip.is_mds_query_
+      || !get_table_param_->sample_info_.is_no_sample() || access_ctx_->scan_resume_point_ != nullptr
+      || access_ctx_->get_truncate_part_filter() != nullptr || access_ctx_->get_sample_executor() != nullptr
+      || ip.need_scn_ || ip.need_trans_info() || ip.need_fill_group_idx() || need_iter_del_row() || ip.enable_pd_group_by()
+      || nullptr == filters || filters->empty() || filters->count() > MAX_STAGES
+      || access_param_->output_exprs_ == nullptr || access_param_->row2exprs_projector_ == nullptr
+      || access_ctx_->limit_param_ != nullptr || need_fill_virtual_columns_ || capacity < 2) {
+    return ret;
+  }
+  MemFilterStage stages[MAX_STAGES];
+  for (int64_t i = 0; i < filters->count(); ++i) {
+    stages[i].index_ = i;
+    stages[i].predicate_ = filters->at(i);
+    if (!stages[i].bind(*stages[i].predicate_, *access_param_, 0) || stages[i].ncols_ == 0) {
+      return ret;
+    }
+  }
+  memtable::ObMemtableSingleRowReader *reader = nullptr;
+  auto *iter = static_cast<memtable::ObMemtableScanIterator *>(iters_.at(0));
+  if (OB_FAIL(iter->get_range_reader(reader)) || reader == nullptr) {
+    return ret;
+  }
+  bool reorder_safe = true;
+  for (int64_t i = 0; i < filters->count(); ++i) {
+    auto &stage = stages[i];
+    const auto &sample = reader->sample(i);
+    // Estimated cost per rejected row. Priors order simple comparisons,
+    // scalar JSON tests, ORs and LOB null tests until observed data arrives.
+    const double cost = stage.ncols_ + (stage.priority_ == 2 ? 4 : 1);
+    const int64_t prior_rejected = 32 >> stage.priority_;
+    stage.rank_ = cost * (sample.seen_ + 64.0) / (sample.rejected_ + prior_rejected);
+    reorder_safe &= stage.reorder_safe_;
+  }
+  for (int64_t i = 1; reorder_safe && i < filters->count(); ++i) {
+    for (int64_t j = i; j > 0 && stages[j].rank_ < stages[j - 1].rank_; --j) {
+      std::swap(stages[j], stages[j - 1]);
+    }
+  }
+  handled = true;
+  scan_state_ = ScanState::SINGLE_ROW;
+  ObPushdownOperator &op = *access_param_->get_op();
+  int64_t scanned = 0;
+  int64_t materialized = 0;
+  bool end = false;
+  MemFilterRow rows[MEM_SCAN_STRIPE];
+  // Never prefetch past the last row we can consume in this call. A refresh
+  // uses the most recently consumed key (also when the final rows were filtered).
+  while (OB_SUCC(ret) && !end && store.get_row_count() == 0) {
+    int64_t n = 0;
+    while (OB_SUCC(ret) && n < MIN(capacity, MEM_SCAN_STRIPE)) {
+      if (OB_SUCC(reader->next_visible(rows[n]))) {
+        rows[n].count_ = 0;
+        rows[n].exhausted_ = false;
+        ++n;
+      }
+    }
+    if (ret == OB_ITER_END) {
+      end = true;
+      ret = OB_SUCCESS;
+    }
+    uint64_t live = n == 64 ? UINT64_MAX : (uint64_t(1) << n) - 1;
+    uint64_t defer = 0;
+    for (int64_t i = 0; OB_SUCC(ret) && live != 0 && i < filters->count(); ++i) {
+      const uint64_t before = live & ~defer;
+      ret = stages[i].apply(rows, n, live, defer, op);
+      auto &sample = reader->sample(stages[i].index_);
+      if (sample.seen_ >= (1U << 20)) {
+        sample.seen_ >>= 1;
+        sample.rejected_ >>= 1;
+      }
+      sample.seen_ += __builtin_popcountll(before);
+      sample.rejected_ += __builtin_popcountll(before & ~live);
+    }
+    scanned += n;
+    op.get_eval_ctx().reuse(capacity);
+    for (int64_t i = 0; OB_SUCC(ret) && i < n; ++i) {
+      const uint64_t bit = uint64_t(1) << i;
+      if ((live & bit) == 0) {
+        ++access_ctx_->table_store_stat_.logical_read_cnt_;
+        INC_AND_CHECK_INTERRUPT_IN_SCAN(access_ctx_, scan_cnt_);
+      } else {
+        ++materialized;
+        ObDatumRow *out = nullptr;
+        unprojected_row_.reuse();
+        unprojected_row_.fast_filter_skipped_ = (defer & bit) == 0;
+        if (OB_FAIL(reader->materialize(rows[i], unprojected_row_))) {
+        } else if (need_handle_lob_columns(unprojected_row_) && OB_FAIL(handle_lob_before_fuse_row())) {
+        } else if (OB_FAIL(fill_group_idx_if_need(unprojected_row_))) {
+        } else if (OB_FAIL(process_fuse_row(false, unprojected_row_, out))) {
+        } else if (out != nullptr) {
+          if (OB_FAIL(op.deep_copy(access_param_->output_exprs_, store.get_row_count()))) {
+          } else {
+            ret = store.fill_row(unprojected_row_);
+          }
+        }
+      }
+    }
+    if (OB_SUCC(ret) && n > 0) {
+      unprojected_row_.scan_index_ = 0;
+      ret = memtable::ObReadRow::iterate_row_key(*rows[n - 1].key_, unprojected_row_);
+      is_unprojected_row_valid_ = OB_SUCC(ret);
+    }
+  }
+  if (OB_SUCC(ret)) {
+    if (store.get_row_count() > 0) {
+      store.set_end();
+    } else if (end) {
+      ret = OB_ITER_END;
+    }
+  }
+  STORAGE_LOG(TRACE, "memtable staged filter", K(scanned), K(materialized), K(ret), K(ip.table_id_));
+  if (OB_LOG_NEED_TO_PRINT(TRACE)) {
+    for (int64_t i = 0; i < filters->count(); ++i) {
+      const auto &s = stages[i];
+      STORAGE_LOG(TRACE, "memtable filter layer", K(ip.table_id_), "type", s.predicate_->type_,
+                  K(s.ncols_), K(s.evaluated_), K(s.eliminated_), K(s.missing_), K(s.external_));
+    }
+  }
+  return ret;
+}
+
 int ObMultipleMerge::get_next_normal_rows(int64_t &count, int64_t capacity)
 {
   int ret = OB_SUCCESS;
@@ -603,7 +934,9 @@ int ObMultipleMerge::get_next_normal_rows(int64_t &count, int64_t capacity)
     } else {
       reuse_lob_locator();
     }
-    while (OB_SUCC(ret) && !vector_store->is_end()) {
+    bool staged = false;
+    ret = try_memtable_rows(*vector_store, batch_size, staged);
+    while (OB_SUCC(ret) && !staged && !vector_store->is_end()) {
       /* causes of vector_store->is_end()
        * 1. batch full;
        * 2. end of micro block with row returned;

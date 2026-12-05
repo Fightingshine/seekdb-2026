@@ -102,6 +102,7 @@ class ObMemtableScanIterator : public ObIMemtableIterator {
 public:
   ObMemtableScanIterator();
   virtual ~ObMemtableScanIterator();
+  int get_range_reader(ObMemtableSingleRowReader *&reader);
   int set_range(const blocksstable::ObDatumRange &range);
   virtual int init(const storage::ObTableIterParam &param,
                    storage::ObTableAccessContext &context,

@@ -115,6 +115,7 @@ protected:
 private:
   int get_next_normal_row(blocksstable::ObDatumRow *&row);
   int get_next_normal_rows(int64_t &count, int64_t capacity);
+  int try_memtable_rows(class ObVectorStore &store, int64_t capacity, bool &handled);
   int get_next_aggregate_row(blocksstable::ObDatumRow *&row);
   int fuse_default(blocksstable::ObDatumRow &row);
   int fill_lob_locator(blocksstable::ObDatumRow &row);

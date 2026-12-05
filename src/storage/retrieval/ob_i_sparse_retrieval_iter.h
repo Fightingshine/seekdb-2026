@@ -76,6 +76,14 @@ public:
   // interface for daat processing
   virtual int get_curr_score(double &score) const = 0;
   virtual int get_curr_id(const ObDatum *&datum) const = 0;
+  virtual int next_posting(const ObDatum *&id, double &score)
+  {
+    int ret = get_next_row();
+    if (OB_SUCC(ret) && OB_SUCC(get_curr_score(score))) {
+      ret = get_curr_id(id);
+    }
+    return ret;
+  }
   // interface for plain dynamic pruning algorithms such as WAND and MaxScore
   virtual int get_dim_max_score(double &score)
   {

@@ -228,13 +228,21 @@ int ObMemtableScanIterator::set_range(const ObDatumRange &range)
   return ret;
 }
 
-// TODO :@gengli.wzy support get_next_rows for memtable
-// int ObMemtableScanIterator::get_next_rows()
-// {
-//   int ret = OB_SUCCESS;
-
-//   return ret;
-// }
+int ObMemtableScanIterator::get_range_reader(ObMemtableSingleRowReader *&reader)
+{
+  int ret = OB_SUCCESS;
+  reader = nullptr;
+  if (IS_NOT_INIT) {
+    ret = OB_NOT_INIT;
+  } else if (!is_scan_start_ && OB_FAIL(single_row_reader_.init_a_new_range(cur_range_))) {
+  } else {
+    is_scan_start_ = true;
+    if (single_row_reader_.is_range_scan()) {
+      reader = &single_row_reader_;
+    }
+  }
+  return ret;
+}
 
 int ObMemtableScanIterator::inner_get_next_row(const ObDatumRow *&row)
 {

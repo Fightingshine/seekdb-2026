@@ -852,10 +852,28 @@ int ObMicroBlockReader::get_rows(
     // is cheaper for wide projections or when the whole row is requested.
     const bool narrow_projection = cols_projector.count() <= 4 &&
                                    cols_projector.count() < read_info_->get_request_count();
+    int32_t narrow_indexes[4] = {};
+    bool narrow_lobs[4] = {};
+    if (narrow_projection) {
+      for (int64_t i = 0; OB_SUCC(ret) && i < cols_projector.count(); ++i) {
+        const int32_t idx = cols_projector.at(i);
+        if (OB_UNLIKELY(idx < 0 || idx >= read_info_->get_request_count())) {
+          ret = OB_ERR_UNEXPECTED;
+        } else {
+          narrow_indexes[i] = cols_index.at(idx);
+          const auto &descs = read_info_->get_columns_desc();
+          narrow_lobs[i] = idx >= descs.count() || descs.at(idx).col_type_.is_lob_storage();
+        }
+      }
+    }
     for (int64_t idx = 0; OB_SUCC(ret) && idx < row_cap; ++idx) {
       row_idx = row_ids[idx];
       if (OB_UNLIKELY(row_idx < 0 || row_idx >= header_->row_count_)) {
         ret = OB_ERR_UNEXPECTED;
+      } else if (narrow_projection && OB_FAIL(flat_row_reader_.read_projected_columns(
+          data_begin_ + index_data_[row_idx], index_data_[row_idx + 1] - index_data_[row_idx],
+          narrow_indexes, cols_projector.get_data(), narrow_lobs, cols_projector.count(),
+          row_buf.storage_datums_))) {
       } else if (!narrow_projection && OB_FAIL(flat_row_reader_.read_row(
           data_begin_ + index_data_[row_idx],
           index_data_[row_idx + 1] - index_data_[row_idx],
@@ -867,11 +885,6 @@ int ObMicroBlockReader::get_rows(
           int32_t col_idx = cols_projector.at(i);
           if (col_idx < 0 || col_idx >= read_info_->get_request_count()) {
             ret = OB_ERR_UNEXPECTED;
-          } else if (narrow_projection && cols_index.at(col_idx) < 0) {
-            row_buf.storage_datums_[col_idx].set_nop();
-          } else if (narrow_projection && OB_FAIL(flat_row_reader_.read_column(
-                     data_begin_ + index_data_[row_idx], index_data_[row_idx + 1] - index_data_[row_idx],
-                     cols_index.at(col_idx), row_buf.storage_datums_[col_idx]))) {
           }
           if (OB_FAIL(ret)) {
           } else if (OB_UNLIKELY(trans_col_idx == cols_index.at(col_idx))) {
