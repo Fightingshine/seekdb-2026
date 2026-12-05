@@ -124,6 +124,11 @@ public:
     LOG_TRACE("JSON_CONTAINS execution counts", K(fast_rows_), K(fallback_rows_));
   }
   ContainsCandidate candidate_;
+  // Keep one verified binary document for this expression's execution-constant
+  // candidate. Row buffers and materialized LOBs can be reused by the next row.
+  char last_target_[128];
+  int32_t last_target_len_ = 0;
+  bool last_match_ = false;
   JsonPathCache paths_;
   int64_t fast_rows_ = 0;
   int64_t fallback_rows_ = 0;
@@ -151,19 +156,27 @@ int eval_contains_row(const ObExpr &expr, ObEvalCtx &ctx, JsonContainsCtx &cache
   std::optional<rust::Box<common::json::Query>> json_target;
   FlatJsonValues target;
   ObExpr &arg = *expr.args_[0];
+  const bool static_candidate = expr.args_[1]->is_static_const_;
+  ObString binary;
   // Borrow in-row binary documents. Delta LOBs need the materialized view
   // produced by the generic JSON evaluator.
   if (expr.arg_cnt_ == 2 && arg.datum_meta_.type_ == ObJsonType) {
     ObDatum *datum = nullptr;
     bool partial = false;
-    ObString binary;
     if (OB_FAIL(arg.eval(ctx, datum))) {
     } else if (datum->is_null()) {
       is_null_result = true;
     } else if (OB_FAIL(ObJsonExprHelper::is_allow_partial_update(expr, ctx, datum->get_string(), partial))) {
     } else if (!partial) {
-      if (OB_FAIL(ObJsonExprHelper::get_json_or_str_data(&arg, ctx, temp_allocator, binary, is_null_result))) {
-      } else if (!is_null_result) {
+      if (OB_FAIL(ObTextStringHelper::read_real_string_data(ctx.exec_ctx_, temp_allocator, *datum,
+                    arg.datum_meta_, arg.obj_meta_.has_lob_header(), binary))) {
+      } else if (static_candidate && cache.last_target_len_ > 0
+                 && binary.length() == cache.last_target_len_
+                 && 0 == MEMCMP(binary.ptr(), cache.last_target_, cache.last_target_len_)) {
+        res.set_int(static_cast<int64_t>(cache.last_match_));
+        ++cache.fast_rows_;
+        return OB_SUCCESS;
+      } else {
         target.decode(rust::Slice<const uint8_t>(
             reinterpret_cast<const uint8_t *>(binary.ptr()), binary.length()), true);
       }
@@ -173,7 +186,7 @@ int eval_contains_row(const ObExpr &expr, ObEvalCtx &ctx, JsonContainsCtx &cache
   // An execution context owns the cached bytes. Dynamic parameters supplied
   // by a nested-loop rescan are deliberately excluded by is_static_const_.
   ContainsCandidate local;
-  ContainsCandidate &candidate = expr.args_[1]->is_static_const_ ? cache.candidate_ : local;
+  ContainsCandidate &candidate = static_candidate ? cache.candidate_ : local;
   if (OB_FAIL(ret)) {
   } else if (target.count_ < 0 && !is_null_result && OB_FAIL(get_native_json_query(
                  expr, ctx, temp_allocator, 0, json_target, is_null_result))) {
@@ -194,6 +207,12 @@ int eval_contains_row(const ObExpr &expr, ObEvalCtx &ctx, JsonContainsCtx &cache
   common::json::BoolResult comparison = common::json::BoolResult();
   if (OB_SUCC(ret) && !is_null_result && target.count_ >= 0 && candidate.flat_.count_ >= 0) {
     comparison.value = target.contains(candidate.flat_);
+    if (static_candidate && binary.length() > 0
+        && binary.length() <= static_cast<int32_t>(sizeof(cache.last_target_))) {
+      MEMCPY(cache.last_target_, binary.ptr(), binary.length());
+      cache.last_target_len_ = binary.length();
+      cache.last_match_ = comparison.value;
+    }
     ++cache.fast_rows_;
   } else if (OB_SUCC(ret) && !is_null_result) {
     ++cache.fallback_rows_;

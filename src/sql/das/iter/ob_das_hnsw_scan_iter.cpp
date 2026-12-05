@@ -1601,13 +1601,56 @@ int ObDASHNSWScanIter::process_adaptor_state_pre_filter_brute_force_bq(
 }
 
 
+namespace
+{
+// The caller keeps the inline storage alive through both distance probes.
+// Larger VID lists live in the same arena as the rest of the scan.
+class PrefilterVidBuffer
+{
+public:
+  static constexpr int INLINE_COUNT = 64;
+  PrefilterVidBuffer(ObArenaAllocator &allocator, int64_t *&vids, int &count, int limit)
+    : allocator_(allocator), vids_(vids), count_(count), capacity_(INLINE_COUNT), limit_(limit) {}
+
+  int append(int64_t vid)
+  {
+    int ret = OB_SUCCESS;
+    if (count_ == capacity_) {
+      const int next = std::min(capacity_ * 4, limit_);
+      int64_t *grown = nullptr;
+      if (OB_UNLIKELY(next <= capacity_)) {
+        ret = OB_SIZE_OVERFLOW;
+      } else if (OB_ISNULL(grown = static_cast<int64_t *>(allocator_.alloc(next * sizeof(int64_t))))) {
+        ret = OB_ALLOCATE_MEMORY_FAILED;
+      } else {
+        MEMCPY(grown, vids_, count_ * sizeof(int64_t));
+        vids_ = grown;
+        capacity_ = next;
+      }
+    }
+    if (OB_SUCC(ret)) {
+      vids_[count_++] = vid;
+    }
+    return ret;
+  }
+
+private:
+  ObArenaAllocator &allocator_;
+  int64_t *&vids_;
+  int &count_;
+  int capacity_;
+  const int limit_;
+};
+} // namespace
+
 int ObDASHNSWScanIter::process_adaptor_state_pre_filter(
     ObVectorQueryAdaptorResultContext *ada_ctx,
     ObPluginVectorIndexAdaptor* adaptor,
     bool is_vectorized)
 {
   int ret = OB_SUCCESS;
-  int64_t *brute_vids = nullptr;
+  int64_t inline_vids[PrefilterVidBuffer::INLINE_COUNT];
+  int64_t *brute_vids = inline_vids;
   int brute_cnt = 0;
   if (is_primary_pre_with_rowkey_with_filter_) {
     if (OB_FAIL(process_adaptor_state_pre_filter_with_rowkey(ada_ctx, adaptor, brute_vids, brute_cnt, is_vectorized))) {
@@ -1774,12 +1817,10 @@ int ObDASHNSWScanIter::process_adaptor_state_pre_filter_with_rowkey(
     ret = OB_ERR_UNEXPECTED;
   } else if (!ada_ctx->is_prefilter_valid() && OB_FAIL(init_pre_filter(adaptor, ada_ctx))) {
   } else {
-    vids = nullptr;
     brute_cnt = 0;
     ObArenaAllocator &allocator = mem_context_->get_arena_allocator();
-    if (OB_ISNULL(vids = static_cast<int64_t *>(allocator.alloc(sizeof(int64_t) * MAX_HNSW_BRUTE_FORCE_SIZE)))) {
-      ret = OB_ALLOCATE_MEMORY_FAILED;
-    } else {
+    PrefilterVidBuffer candidates(allocator, vids, brute_cnt, MAX_HNSW_BRUTE_FORCE_SIZE);
+    {
       go_brute_force_ = true;
       if (is_ipivf()) {
         go_brute_force_ = false;
@@ -1800,8 +1841,7 @@ int ObDASHNSWScanIter::process_adaptor_state_pre_filter_with_rowkey(
               }
               index_end = true;
             } else if (go_brute_force_ && add_brute && brute_cnt < MAX_HNSW_BRUTE_FORCE_SIZE) {
-              vids[brute_cnt] = vid;
-              ++brute_cnt;
+              ret = candidates.append(vid);
             } else if (ada_ctx->is_range_prefilter()) {
               is_pre_filter_end = true;
               go_brute_force_ = false;
@@ -1843,8 +1883,7 @@ int ObDASHNSWScanIter::process_adaptor_state_pre_filter_with_rowkey(
             if (go_brute_force_ && add_brute && (brute_cnt + scan_row_cnt < MAX_HNSW_BRUTE_FORCE_SIZE)) {
               for (int64_t i = 0; OB_SUCC(ret) && i < scan_row_cnt; ++i) {
                 int64_t vid = vid_datum[i].get_int();
-                vids[brute_cnt] = vid;
-                ++brute_cnt;
+                ret = candidates.append(vid);
               }
             } else if (ada_ctx->is_range_prefilter()) {
               is_pre_filter_end = true;
@@ -2081,6 +2120,7 @@ int ObDASHNSWScanIter::get_vid_from_idx_filter(
     int64_t batch_row_count)
 {
   int ret = OB_SUCCESS;
+  PrefilterVidBuffer candidates(mem_context_->get_arena_allocator(), vids, brute_cnt, MAX_HNSW_BRUTE_FORCE_SIZE);
   go_brute_force_ = true;
   if (is_ipivf()) {
     go_brute_force_ = false;
@@ -2149,8 +2189,7 @@ int ObDASHNSWScanIter::get_vid_from_idx_filter(
           if (OB_UNLIKELY(OB_ITER_END != ret)) {
           }
         } else if (go_brute_force_ && brute_cnt + batch_row_count < MAX_HNSW_BRUTE_FORCE_SIZE) {
-          vids[brute_cnt] = vid;
-          brute_cnt++;
+          ret = candidates.append(vid);
         } else {
           // brute_cnt + batch_row_count already > MAX_HNSW_BRUTE_FORCE_SIZE
           // do not choose brue force, just add vids to bitmap
@@ -2193,9 +2232,8 @@ int ObDASHNSWScanIter::get_vid_from_idx_filter(
         if (go_brute_force_ && brute_cnt + scan_row_cnt < MAX_HNSW_BRUTE_FORCE_SIZE) {
           for (int64_t i = 0; OB_SUCC(ret) && i < scan_row_cnt; ++i) {
             int64_t vid = vid_datum[i].get_int();
-            vids[brute_cnt] = vid;
-            brute_cnt++;
-            if (if_add_relevance && i >= relevance_record.count()) {
+            if (OB_FAIL(candidates.append(vid))) {
+            } else if (if_add_relevance && i >= relevance_record.count()) {
               ret = OB_ERR_UNEXPECTED;
               LOG_WARN("unexpected vid count", K(vec_aux_ctdef_->relevance_col_cnt_), K(relevance_record.count()), K(scan_row_cnt));
             } else if (if_add_relevance && OB_FAIL(add_one_relevance(vid, relevance_record.at(i)))) {
@@ -2265,6 +2303,7 @@ int ObDASHNSWScanIter::get_pk_increment_from_idx_filter(
     int64_t batch_row_count)
 {
   int ret = OB_SUCCESS;
+  PrefilterVidBuffer candidates(mem_context_->get_arena_allocator(), vids, brute_cnt, MAX_HNSW_BRUTE_FORCE_SIZE);
   go_brute_force_ = true;
   if (is_ipivf()) {
     go_brute_force_ = false;
@@ -2286,9 +2325,8 @@ int ObDASHNSWScanIter::get_pk_increment_from_idx_filter(
         } else if (if_add_relevance && OB_FAIL(get_relevance(vec_op_alloc_, relevance_record))) {
         } else if (OB_FAIL(get_pk_increment(vid))) {
         } else if (go_brute_force_ && brute_cnt + 1 < MAX_HNSW_BRUTE_FORCE_SIZE) {
-          vids[brute_cnt] = vid;
-          brute_cnt++;
-          if (if_add_relevance && i >= relevance_record.count()) {
+          if (OB_FAIL(candidates.append(vid))) {
+          } else if (if_add_relevance && i >= relevance_record.count()) {
             ret = OB_ERR_UNEXPECTED;
             LOG_WARN("unexpected vid count", K(vec_aux_ctdef_->relevance_col_cnt_), K(relevance_record.count()));
           } else if (if_add_relevance && OB_FAIL(add_one_relevance(vid, relevance_record.at(i)))) {
@@ -2336,9 +2374,8 @@ int ObDASHNSWScanIter::get_pk_increment_from_idx_filter(
           if (OB_FAIL(get_pk_increment(vid))) {
           } else if (if_add_relevance && OB_FAIL(get_relevance(vec_op_alloc_, relevance_record))) {
           } else if (go_brute_force_ && brute_cnt + scan_row_cnt < MAX_HNSW_BRUTE_FORCE_SIZE) {
-            vids[brute_cnt] = vid;
-            brute_cnt++;
-            if (if_add_relevance && i >= relevance_record.count()) {
+            if (OB_FAIL(candidates.append(vid))) {
+            } else if (if_add_relevance && i >= relevance_record.count()) {
               ret = OB_ERR_UNEXPECTED;
               LOG_WARN("unexpected vid count", K(vec_aux_ctdef_->relevance_col_cnt_), K(relevance_record.count()), K(scan_row_cnt));
             } else if (if_add_relevance && OB_FAIL(add_one_relevance(vid, relevance_record.at(i)))) {
@@ -2399,17 +2436,14 @@ int ObDASHNSWScanIter::process_adaptor_state_pre_filter_with_idx_filter(
   } else if (use_vid_ && OB_ISNULL(rowkey_vid_iter_)) {
     ret = OB_ERR_UNEXPECTED;
   } else {
-    vids = nullptr;
     brute_cnt = 0;
-    ObArenaAllocator &allocator = mem_context_->get_arena_allocator();
     int64_t batch_row_count = vec_aux_rtdef_->eval_ctx_->max_batch_size_ > 0 ?
                                 min(vec_aux_rtdef_->eval_ctx_->max_batch_size_, ObVectorParamData::VI_PARAM_DATA_BATCH_SIZE) :
                                 ObVectorParamData::VI_PARAM_DATA_BATCH_SIZE;
     ObVidBound bound;
     if (OB_FAIL(adaptor->get_vid_bound(bound))) {
     } else if (!ada_ctx->is_prefilter_valid() && OB_FAIL(ada_ctx->init_prefilter(bound.min_vid_, bound.max_vid_))) {
-    } else if (OB_ISNULL(vids = static_cast<int64_t *>(allocator.alloc(sizeof(int64_t) * MAX_HNSW_BRUTE_FORCE_SIZE)))) {
-      ret = OB_ALLOCATE_MEMORY_FAILED;
+
     } else if (use_vid_) {
       ret = get_vid_from_idx_filter(ada_ctx, adaptor, vids, brute_cnt, is_vectorized, batch_row_count);
     } else {

@@ -291,8 +291,23 @@ int ObVariableSetExecutor::calc_var_value_static_engine(
 {
   int ret = OB_SUCCESS;
   const ParamStore &param_store = exec_ctx.get_physical_plan_ctx()->get_param_store();
-  if (OB_ISNULL(node.value_expr_)) {
+  const ObRawExpr *expr = node.value_expr_;
+  if (OB_ISNULL(expr)) {
     ret = OB_ERR_UNEXPECTED;
+  } else if (node.is_system_variable_ && expr->is_const_raw_expr() &&
+             (T_INT == expr->get_expr_type() || T_UINT64 == expr->get_expr_type() ||
+              T_VARCHAR == expr->get_expr_type()) &&
+             static_cast<const ObConstRawExpr *>(expr)->get_value().get_type() ==
+                 expr->get_result_type().get_type()) {
+    // A resolved scalar literal already contains the value the constant
+    // expression frame would store. Keep its resolved metadata and lifetime.
+    const ObObj &literal = static_cast<const ObConstRawExpr *>(expr)->get_value();
+    if (OB_FAIL(expr->fast_check_status())) {
+    } else if (OB_FAIL(ob_write_obj(exec_ctx.get_allocator(), literal, value_obj))) {
+    } else {
+      value_obj.set_meta_type(expr->get_result_meta());
+      value_obj.set_scale(expr->get_result_type().get_scale());
+    }
   } else if (OB_FAIL(ObSQLUtils::calc_const_expr(
                                 exec_ctx.get_my_session(),
                                 *node.value_expr_,

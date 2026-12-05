@@ -810,13 +810,64 @@ int lock_ai_definition(observer::ObInnerSQLConnection &conn,
   return ret;
 }
 
+struct AILeaseKey
+{
+  ObString request_hex_;
+  uint64_t column_id_;
+};
+
+struct AILeaseCleanup
+{
+  ObSEArray<AILeaseKey, AI_WORKER_BATCH_SIZE> published_;
+  ObSEArray<AILeaseKey, AI_WORKER_BATCH_SIZE> stale_;
+};
+
+// Check all published leases in the same transaction as the base-row updates.
+// Each tuple identifies one distinct primary key, so a missing lease cannot
+// be masked by deleting a different task. Stale keys may already be absent.
+int delete_ai_leases(observer::ObInnerSQLConnection &conn, const uint64_t table_id,
+                     const char *lease_hex, const ObIArray<AILeaseKey> &keys,
+                     const bool require_all)
+{
+  int ret = OB_SUCCESS;
+  for (int64_t begin = 0; OB_SUCC(ret) && begin < keys.count();) {
+    const int64_t end = std::min(begin + 2 * AI_WORKER_BATCH_SIZE, keys.count());
+    ObSqlString sql;
+    int64_t deleted = 0;
+    OZ(sql.append("DELETE FROM "));
+    OZ(append_ai_task_table(sql));
+    OZ(sql.append_fmt(" WHERE table_id = %lu AND lease_token = X'%s' AND (request_id, column_id) IN (",
+                      table_id, lease_hex));
+    for (int64_t i = begin; OB_SUCC(ret) && i < end; ++i) {
+      const AILeaseKey &key = keys.at(i);
+      OZ(sql.append_fmt("%s(X'%.*s',%lu)", i == begin ? "" : ",",
+                        key.request_hex_.length(), key.request_hex_.ptr(), key.column_id_));
+    }
+    OZ(sql.append(")"));
+    OZ(conn.execute_write(sql.string(), deleted));
+    if (OB_SUCC(ret) && require_all && deleted != end - begin) {
+      ret = OB_EAGAIN;
+    }
+    begin = end;
+  }
+  return ret;
+}
+
+int finish_ai_writeback(observer::ObInnerSQLConnection &conn, const uint64_t table_id,
+                        const char *lease_hex, const AILeaseCleanup &cleanup, int ret)
+{
+  OZ(delete_ai_leases(conn, table_id, lease_hex, cleanup.published_, true));
+  OZ(delete_ai_leases(conn, table_id, lease_hex, cleanup.stale_, false));
+  return finish_ai_worker_transaction(conn, ret);
+}
+
 int write_ai_task_group(observer::ObInnerSQLConnection &conn,
                             const schema::ObDatabaseSchema &database_schema,
                             const schema::ObTableSchema &base_schema,
                             const uint64_t table_id,
                             const ObString &rowkey_predicate,
                             const ObString &request_hex,
-                            const char *lease_hex,
+                            AILeaseCleanup &cleanup,
                             const ObIArray<ObAIWorkerTaskResult> &tasks,
                             const ObIArray<const schema::ObAIColumnSchema *> *locked_defs = nullptr)
 {
@@ -849,21 +900,12 @@ int write_ai_task_group(observer::ObInnerSQLConnection &conn,
   for (int64_t i = 0; OB_SUCC(ret) && i < tasks.count(); ++i) {
     const ObAIWorkerTaskResult &task = tasks.at(i);
     const bool published = published_idx < current.count() && current.at(published_idx) == &task;
-    int64_t deleted = 0;
-    ObSqlString cleanup;
-    if (OB_FAIL(cleanup.append("DELETE FROM "))) {
-    } else if (OB_FAIL(append_ai_task_table(cleanup))) {
-    } else if (OB_FAIL(cleanup.append(" WHERE "))) {
-    } else if (OB_FAIL(append_ai_task_group_predicate(cleanup, table_id, request_hex))) {
-    } else if (OB_FAIL(cleanup.append_fmt(" AND column_id = %lu AND lease_token = X'%s'",
-                                          task.column_id_, lease_hex))) {
-    } else if (OB_FAIL(conn.execute_write(cleanup.string(), deleted))) {
-      LOG_WARN("failed to remove leased AI task", K(ret), K(task.column_id_));
-    } else if (published) {
+    AILeaseKey key{request_hex, task.column_id_};
+    if (published) {
+      OZ(cleanup.published_.push_back(key));
       ++published_idx;
-      if (deleted != 1) {
-        ret = OB_EAGAIN;
-      }
+    } else {
+      OZ(cleanup.stale_.push_back(key));
     }
   }
   return ret;
@@ -882,9 +924,10 @@ int writeback_ai_task_group(observer::ObInnerSQLConnection &conn,
   if (OB_FAIL(conn.start_transaction())) {
     LOG_WARN("failed to start AI writeback transaction", K(ret));
   } else {
+    AILeaseCleanup cleanup;
     ret = write_ai_task_group(conn, database_schema, base_schema, table_id, rowkey_predicate,
-                              request_hex, lease_hex, tasks);
-    ret = finish_ai_worker_transaction(conn, ret);
+                              request_hex, cleanup, tasks);
+    ret = finish_ai_writeback(conn, table_id, lease_hex, cleanup, ret);
   }
   return ret;
 }
@@ -1006,6 +1049,7 @@ int try_publish_ai_batch(observer::ObInnerSQLConnection &conn,
     if (OB_FAIL(conn.start_transaction())) {
       LOG_WARN("failed to start batched AI writeback", K(ret), K(table_id));
     } else {
+      AILeaseCleanup cleanup;
       int64_t kept = 0;
       for (int64_t i = 0; OB_SUCC(ret) && i < definitions.count(); ++i) {
         bool current = false;
@@ -1021,10 +1065,10 @@ int try_publish_ai_batch(observer::ObInnerSQLConnection &conn,
         const AIWorkGroup &group = *sorted_groups[i];
         if (!group.tasks_.empty()) {
           ret = write_ai_task_group(conn, database_schema, base_schema, table_id, group.rowkey_predicate_,
-                                    group.request_hex_, lease_hex, group.tasks_, &definitions);
+                                    group.request_hex_, cleanup, group.tasks_, &definitions);
         }
       }
-      ret = finish_ai_worker_transaction(conn, ret);
+      ret = finish_ai_writeback(conn, table_id, lease_hex, cleanup, ret);
       published = OB_SUCC(ret);
     }
     // Once the transaction is over, recheck each group independently on a

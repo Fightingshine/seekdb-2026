@@ -1260,6 +1260,25 @@ int ObBasicSessionInfo::cast_sys_variable(ObIAllocator &calc_buf,
       out_value.set_null();
     } else if (ObBasicSysVar::is_null_value(value.get_varchar(), flags)) {
       out_value.set_null();
+    } else if (ObIntType == type.get_type() &&
+               ObCharset::get_system_collation() == value.get_collation_type()) {
+      // Schema integers are already in the cast engine's input charset. Use
+      // the same MySQL numeric conversion without constructing its general
+      // cast context (including session NLS and timezone state) for each bound.
+      int64_t number = 0;
+      if (OB_SUCC(common_string_integer(CM_NONE, value.get_type(),
+              value.get_collation_type(), value.get_varchar(), true, number))) {
+        casted_cell.set_int(ObIntType, number);
+        out_value = casted_cell;
+      }
+    } else if (ObUInt64Type == type.get_type() &&
+               ObCharset::get_system_collation() == value.get_collation_type()) {
+      uint64_t number = 0;
+      if (OB_SUCC(common_string_unsigned_integer(CM_NONE, value.get_type(),
+              value.get_collation_type(), value.get_varchar(), true, number))) {
+        casted_cell.set_uint(ObUInt64Type, number);
+        out_value = casted_cell;
+      }
     } else {
       ObDataTypeCastParams dtc_params = get_dtc_params();
       ObCastCtx cast_ctx(&calc_buf, &dtc_params, CM_NONE, ObCharset::get_system_collation());
@@ -3718,9 +3737,8 @@ int ObBasicSessionInfo::load_all_sys_vars(const ObSysVariableSchema &sys_var_sch
   ObArenaAllocator calc_buf(ObModIds::OB_SQL_SESSION);
   for (int64_t i = 0; OB_SUCC(ret) && i < get_sys_var_count(); i++) {
     ObSysVarClassType sys_var_id = ObSysVariables::get_sys_var_id(i);
-    const ObSysVarSchema *sys_var = NULL;
-    OZ (sys_var_schema.get_sysvar_schema(sys_var_id, sys_var), sys_var_id, i);
-    OV (OB_NOT_NULL(sys_var));
+    const ObSysVarSchema *sys_var = sys_var_schema.get_sysvar_schema(i);
+    OV (OB_NOT_NULL(sys_var), OB_ERR_SYS_VARIABLE_UNKNOWN, sys_var_id, i);
     OZ (load_sys_variable(calc_buf, sys_var->get_name(), sys_var->get_data_type(),
                           sys_var->get_value(), sys_var->get_min_val(),
                           sys_var->get_max_val(), sys_var->get_flags(), true, i /*store_idx*/));
